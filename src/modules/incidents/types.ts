@@ -338,3 +338,23 @@ export interface IncidentSecurityModeView {
   readonly evidenceSnapshot: IncidentSecurityEvidenceSnapshot | null;
   readonly integrity: 'not_enabled' | 'verified' | 'invalid';
 }
+
+
+/** Read-only replay frame derived exclusively from persisted incident events. */
+export interface IncidentReplayFrame {
+  readonly sequence: number;
+  readonly elapsedMsFromStart: number;
+  readonly gapMsFromPrevious: number;
+  readonly statusAfter: IncidentStatus;
+  readonly event: IncidentEventRecord;
+}
+
+export interface IncidentReplayResult {
+  readonly schemaVersion: 1;
+  readonly incident: { readonly id: string; readonly title: string; readonly origin: IncidentOrigin; readonly createdAt: number };
+  readonly generatedAt: number;
+  readonly eventLimit: 500;
+  readonly truncated: boolean;
+  readonly durationMs: number;
+  readonly frames: readonly IncidentReplayFrame[];
+}

@@ -317,6 +317,7 @@ export const ROUTE_GATES: Readonly<Record<string, string>> = {
   '/v1/incidents/alerts/read': 'OB-068',
   '/v1/incidents/security-mode/enable': 'OB-069',
   '/v1/incidents/security-mode/get': 'OB-069',
+  '/v1/incidents/replay': 'OB-074',
   '/v1/incidents/mobile': 'OB-067',
   '/v1/incidents/mobile/action': 'OB-067',
   '/v1/incidents/timeline': 'OB-055',

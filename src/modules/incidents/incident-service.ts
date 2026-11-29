@@ -4,7 +4,7 @@ import type { Clock } from '../../kernel/clock.ts';
 import type { AutomaticIncidentResult, IncidentStore } from './store.ts';
 import { defaultIncidentAlertPreferences, parseIncidentAlertPreferences, quietHoursEndAt, type IncidentAlertCreateInput, type IncidentAlertInbox, type IncidentAlertPreferences, type IncidentAlertRecord } from './alert-controls.ts';
 import { calculateIncidentBlastRadius, estimateIncidentCustomerImpact, parseIncidentBlastRadiusInput, type IncidentBlastRadiusResult, type IncidentCustomerImpactEstimate } from './blast-radius.ts';
-import type { CompleteRunbookStepInput, CreateIncidentActionItemInput, CreateRunbookInput, CreateRunbookFromLearningLoopInput, DeclareAutomaticIncidentInput, DeclareManualIncidentInput, IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentAutoTrigger, IncidentEventRecord, IncidentLearningAlertCandidate, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentLearningTestCandidate, IncidentLifecycleMutationResult, IncidentMobileAction, IncidentMobileActionResult, IncidentMobileInbox, IncidentAnalyticsResult, IncidentMetric, IncidentPostmortemDraft, IncidentDrillMode, IncidentDrillRecord, CreateIncidentDrillInput, IncidentRecord, IncidentSecurityEvidenceSnapshot, IncidentSecurityModeView, SimilarPastIncidentMatch, SimilarPastIncidentSearchResult, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookRecord, RunbookStepDefinition } from './types.ts';
+import type { CompleteRunbookStepInput, CreateIncidentActionItemInput, CreateRunbookInput, CreateRunbookFromLearningLoopInput, DeclareAutomaticIncidentInput, DeclareManualIncidentInput, IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentAutoTrigger, IncidentEventRecord, IncidentLearningAlertCandidate, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentLearningTestCandidate, IncidentLifecycleMutationResult, IncidentMobileAction, IncidentMobileActionResult, IncidentMobileInbox, IncidentAnalyticsResult, IncidentMetric, IncidentPostmortemDraft, IncidentDrillMode, IncidentDrillRecord, CreateIncidentDrillInput, IncidentRecord, IncidentSecurityEvidenceSnapshot, IncidentSecurityModeView, IncidentReplayResult, SimilarPastIncidentMatch, SimilarPastIncidentSearchResult, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookRecord, RunbookStepDefinition } from './types.ts';
 
 export type IncidentServiceResult = AutomaticIncidentResult;
 
@@ -282,6 +282,41 @@ export class IncidentService {
     const incident = await this.store.get(ownerId, id);
     if (!incident) throw new AppError(404, 'incident_not_found', 'Incident not found.');
     return incident;
+  }
+
+  /**
+   * OB-074: project persisted incident events into a deterministic, read-only replay.
+   * No commands are executed and the event stream is never modified.
+   */
+  async replay(ownerId: string, incidentId: string): Promise<IncidentReplayResult> {
+    const incident = await this.get(ownerId, incidentId);
+    const fetched = await this.store.listEvents(ownerId, incident.id, 501);
+    const truncated = fetched.length > 500;
+    const events = fetched.slice(0, 500);
+    const firstAt = events[0]?.occurredAt ?? incident.createdAt;
+    const lastAt = events[events.length - 1]?.occurredAt ?? firstAt;
+    let status: IncidentRecord['status'] = 'open';
+    const frames = events.map((event, index) => {
+      if (event.eventType === 'incident.acknowledged') status = 'acknowledged';
+      else if (event.eventType === 'incident.resolved') status = 'resolved';
+      const previousAt = index === 0 ? firstAt : events[index - 1]!.occurredAt;
+      return {
+        sequence: index + 1,
+        elapsedMsFromStart: Math.max(0, event.occurredAt - firstAt),
+        gapMsFromPrevious: index === 0 ? 0 : Math.max(0, event.occurredAt - previousAt),
+        statusAfter: status,
+        event,
+      };
+    });
+    return {
+      schemaVersion: 1,
+      incident: { id: incident.id, title: incident.title, origin: incident.origin, createdAt: incident.createdAt },
+      generatedAt: this.clock(),
+      eventLimit: 500,
+      truncated,
+      durationMs: Math.max(0, lastAt - firstAt),
+      frames,
+    };
   }
 
   /**

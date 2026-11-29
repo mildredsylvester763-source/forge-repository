@@ -1361,3 +1361,57 @@ describe('security incident mode (OB-069)', () => {
     }
   });
 });
+
+
+describe('incident replay for training and review (OB-074)', () => {
+  it('replays real persisted events in stable time order without mutating incident history', async () => {
+    const h: Harness = await startHarness();
+    try {
+      const owner = await signedIn(h, 'incident-replay-owner@forge.test');
+      const other = await signedIn(h, 'incident-replay-other@forge.test');
+      const free = await signedIn(h, 'incident-replay-free@forge.test');
+      await h.app.plans.setPlan(owner.userId, 'studio');
+      await h.app.plans.setPlan(other.userId, 'studio');
+      const created = await h.post('/v1/incidents', {
+        title: 'Replay training incident',
+        description: 'A controlled event history for operator review.',
+      }, { cookie: owner.cookie });
+      assert.equal(created.status, 201);
+      const incidentId = ((await created.json()) as { incident: { id: string } }).incident.id;
+
+      assert.equal((await h.post('/v1/incidents/replay', { incidentId })).status, 401);
+      assert.equal((await h.post('/v1/incidents/replay', { incidentId }, { cookie: free.cookie })).status, 402);
+
+      h.clock.now += 10_000;
+      await h.app.incidents.transition(owner.userId, incidentId, 'acknowledged');
+      h.clock.now += 25_000;
+      await h.app.incidents.transition(owner.userId, incidentId, 'resolved');
+
+      const before = await h.app.incidents.listEvents(owner.userId, incidentId);
+      const response = await h.post('/v1/incidents/replay', { incidentId }, { cookie: owner.cookie });
+      assert.equal(response.status, 200, JSON.stringify(await response.clone().json()));
+      const replay = await response.json() as {
+        schemaVersion: number; truncated: boolean; durationMs: number;
+        frames: Array<{ sequence: number; elapsedMsFromStart: number; gapMsFromPrevious: number;
+          statusAfter: string; event: { eventType: string } }>;
+      };
+      assert.equal(replay.schemaVersion, 1);
+      assert.equal(replay.truncated, false);
+      assert.equal(replay.durationMs, 35_000);
+      assert.deepEqual(replay.frames.map((frame) => frame.sequence), [1, 2, 3]);
+      assert.deepEqual(replay.frames.map((frame) => frame.event.eventType), [
+        'incident.declared', 'incident.acknowledged', 'incident.resolved',
+      ]);
+      assert.deepEqual(replay.frames.map((frame) => frame.statusAfter), ['open', 'acknowledged', 'resolved']);
+      assert.deepEqual(replay.frames.map((frame) => frame.elapsedMsFromStart), [0, 10_000, 35_000]);
+      assert.deepEqual(replay.frames.map((frame) => frame.gapMsFromPrevious), [0, 10_000, 25_000]);
+
+      const foreign = await h.post('/v1/incidents/replay', { incidentId }, { cookie: other.cookie });
+      assert.equal(foreign.status, 404);
+      assert.equal(await errorCode(foreign), 'incident_not_found');
+      assert.deepEqual(await h.app.incidents.listEvents(owner.userId, incidentId), before);
+    } finally {
+      await h.close();
+    }
+  });
+});
