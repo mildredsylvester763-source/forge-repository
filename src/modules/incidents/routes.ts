@@ -118,6 +118,31 @@ export function incidentRoutes(service: IncidentService, identity: IdentityServi
         return { status: 200, body: await service.timeline(ownerId, body.incidentId) };
       },
     },
+    '/v1/incidents/postmortem/publish': {
+      POST: async (ctx): Promise<HttpResult> => {
+        const ownerId = await requireUser(ctx);
+        const body = parseFields(await ctx.json(), {
+          incidentId: { max: 128 }, title: { max: 160 }, summary: { max: 2000 },
+          rootCause: { max: 5000 }, impact: { max: 5000 },
+        });
+        return { status: 201, body: await service.publishPostmortem(ownerId, body) };
+      },
+    },
+    '/v1/incidents/postmortem/revoke': {
+      POST: async (ctx): Promise<HttpResult> => {
+        const ownerId = await requireUser(ctx);
+        const body = parseFields(await ctx.json(), { publicationId: { max: 128 } });
+        return { status: 200, body: await service.revokePublicPostmortem(ownerId, body.publicationId) };
+      },
+    },
+    '/v1/public/postmortems/get': {
+      POST: async (ctx): Promise<HttpResult> => {
+        const body = parseFields(await ctx.json(), { publicToken: { max: 43 } });
+        const postmortem = await service.getPublicPostmortem(body.publicToken);
+        if (!postmortem) throw new AppError(404, 'public_postmortem_not_found', 'Published postmortem not found.');
+        return { status: 200, body: { postmortem } };
+      },
+    },
     '/v1/incidents/postmortem/draft': {
       POST: async (ctx): Promise<HttpResult> => {
         const ownerId = await requireUser(ctx);

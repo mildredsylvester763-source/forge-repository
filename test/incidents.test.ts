@@ -1415,3 +1415,83 @@ describe('incident replay for training and review (OB-074)', () => {
     }
   });
 });
+
+
+describe('public postmortem publication with owner approval (OB-075)', () => {
+  it('publishes only owner-authored content after an explicit Plus-gated action and supports revocation', async () => {
+    const h: Harness = await startHarness();
+    try {
+      const owner = await signedIn(h, 'postmortem-public-owner@forge.test');
+      const other = await signedIn(h, 'postmortem-public-other@forge.test');
+      const free = await signedIn(h, 'postmortem-public-free@forge.test');
+      await h.app.plans.setPlan(owner.userId, 'plus');
+      await h.app.plans.setPlan(other.userId, 'plus');
+
+      const created = await h.post('/v1/incidents', {
+        title: 'Checkout outage',
+        description: 'Checkout requests failed after a deployment.',
+      }, { cookie: owner.cookie });
+      assert.equal(created.status, 201);
+      const incidentId = ((await created.json()) as { incident: { id: string } }).incident.id;
+      const publicationBody = {
+        incidentId,
+        title: 'Checkout outage postmortem',
+        summary: 'A deployment caused checkout requests to fail for a limited period.',
+        rootCause: 'The release changed a required payment configuration value.',
+        impact: 'Some customers could not complete checkout during the incident window.',
+      };
+
+      assert.equal((await h.post('/v1/incidents/postmortem/publish', publicationBody)).status, 401);
+      const denied = await h.post('/v1/incidents/postmortem/publish', publicationBody, { cookie: free.cookie });
+      assert.equal(denied.status, 402);
+      assert.equal(await errorCode(denied), 'plan_required');
+
+      const published = await h.post('/v1/incidents/postmortem/publish', publicationBody, { cookie: owner.cookie });
+      assert.equal(published.status, 201, JSON.stringify(await published.clone().json()));
+      const publication = await published.json() as {
+        publicationId: string; publicToken: string; publicPath: string; publishedAt: number;
+      };
+      assert.ok(publication.publicationId);
+      assert.match(publication.publicToken, /^[A-Za-z0-9_-]{43}$/);
+      assert.equal(publication.publicPath, '/v1/public/postmortems/get');
+
+      const publicRead = await h.post('/v1/public/postmortems/get', { publicToken: publication.publicToken });
+      assert.equal(publicRead.status, 200);
+      const publicBody = (await publicRead.json()) as { postmortem: Record<string, unknown> };
+      assert.deepEqual(Object.keys(publicBody.postmortem).sort(), ['impact', 'publishedAt', 'rootCause', 'summary', 'title']);
+      assert.equal(publicBody.postmortem.title, publicationBody.title);
+      assert.equal(publicBody.postmortem.rootCause, publicationBody.rootCause);
+      assert.equal('ownerId' in publicBody.postmortem, false);
+      assert.equal('incidentId' in publicBody.postmortem, false);
+      assert.equal('evidenceEventIds' in publicBody.postmortem, false);
+
+      const duplicate = await h.post('/v1/incidents/postmortem/publish', publicationBody, { cookie: owner.cookie });
+      assert.equal(duplicate.status, 409);
+      assert.equal(await errorCode(duplicate), 'incident_postmortem_publication_conflict');
+
+      const foreignRevoke = await h.post('/v1/incidents/postmortem/revoke', {
+        publicationId: publication.publicationId,
+      }, { cookie: other.cookie });
+      assert.equal(foreignRevoke.status, 404);
+
+      const revoked = await h.post('/v1/incidents/postmortem/revoke', {
+        publicationId: publication.publicationId,
+      }, { cookie: owner.cookie });
+      assert.equal(revoked.status, 200);
+      assert.equal(((await revoked.json()) as { revoked: boolean }).revoked, true);
+
+      const unavailable = await h.post('/v1/public/postmortems/get', { publicToken: publication.publicToken });
+      assert.equal(unavailable.status, 404);
+      assert.equal(await errorCode(unavailable), 'public_postmortem_not_found');
+
+      const repeatedRevoke = await h.post('/v1/incidents/postmortem/revoke', {
+        publicationId: publication.publicationId,
+      }, { cookie: owner.cookie });
+      assert.equal(((await repeatedRevoke.json()) as { revoked: boolean }).revoked, true);
+      assert.equal((await h.app.incidents.listEvents(owner.userId, incidentId)).filter((event) =>
+        event.eventType === 'incident.postmortem.published' || event.eventType === 'incident.postmortem.revoked').length, 2);
+    } finally {
+      await h.close();
+    }
+  });
+});

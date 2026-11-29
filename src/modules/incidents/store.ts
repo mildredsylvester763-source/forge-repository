@@ -1,5 +1,5 @@
 import type { IncidentAlertCreateInput, IncidentAlertMutationResult, IncidentAlertPreferences, IncidentAlertRecord } from './alert-controls.ts';
-import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentLifecycleMutationResult, IncidentRecord, IncidentStatus, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord } from './types.ts';
+import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentLifecycleMutationResult, IncidentRecord, IncidentStatus, IncidentPublicPostmortemRecord, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord } from './types.ts';
 
 export interface AutomaticIncidentResult {
   readonly incident: IncidentRecord;
@@ -19,6 +19,9 @@ export interface IncidentStore {
   markAlertRead(ownerId: string, alertId: string, readAt: number): Promise<IncidentAlertMutationResult | null>;
   get(ownerId: string, incidentId: string): Promise<IncidentRecord | null>;
   enableSecurityMode(event: IncidentEventRecord): Promise<boolean>;
+  createPublicPostmortem(record: IncidentPublicPostmortemRecord, event: IncidentEventRecord): Promise<IncidentPublicPostmortemRecord | null>;
+  getPublicPostmortemByTokenHash(tokenHash: string): Promise<IncidentPublicPostmortemRecord | null>;
+  revokePublicPostmortem(ownerId: string, publicationId: string, revokedAt: number, eventId: string): Promise<IncidentPublicPostmortemRecord | null>;
   transition(ownerId: string, incidentId: string, status: IncidentStatus, event: IncidentEventRecord): Promise<IncidentLifecycleMutationResult | null>;
   listByOwner(ownerId: string, take: number): Promise<IncidentRecord[]>;
   listBefore(ownerId: string, createdBeforeExclusive: number, take: number): Promise<IncidentRecord[]>;

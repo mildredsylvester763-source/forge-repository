@@ -224,4 +224,33 @@ export const pgIncidentMigrations: readonly Migration[] = [{
         FOR EACH ROW EXECUTE FUNCTION incident_security_mode_event_block_delete();
     `
   }
+  ,{
+    version:9,
+    name:'owner_approved_public_postmortem_publication_and_revocation',
+    sql:`
+      CREATE TABLE incident_public_postmortems (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        incident_id TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE CHECK (length(token_hash) = 64),
+        title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 2 AND 160),
+        summary TEXT NOT NULL CHECK (length(trim(summary)) BETWEEN 5 AND 2000),
+        root_cause TEXT NOT NULL CHECK (length(trim(root_cause)) BETWEEN 5 AND 5000),
+        impact TEXT NOT NULL CHECK (length(trim(impact)) BETWEEN 5 AND 5000),
+        published_at BIGINT NOT NULL CHECK (published_at >= 0),
+        revoked_at BIGINT,
+        FOREIGN KEY (incident_id,owner_id) REFERENCES incidents(id,owner_id) ON DELETE CASCADE,
+        CHECK (revoked_at IS NULL OR revoked_at >= published_at),
+        UNIQUE (id,owner_id)
+      );
+      CREATE UNIQUE INDEX incident_public_postmortem_one_active_idx
+        ON incident_public_postmortems(owner_id,incident_id) WHERE revoked_at IS NULL;
+      CREATE INDEX incident_public_postmortem_token_lookup_idx
+        ON incident_public_postmortems(token_hash,revoked_at);
+      CREATE FUNCTION incident_public_postmortem_guard_update() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN IF NEW.id IS DISTINCT FROM OLD.id OR NEW.owner_id IS DISTINCT FROM OLD.owner_id OR NEW.incident_id IS DISTINCT FROM OLD.incident_id OR NEW.token_hash IS DISTINCT FROM OLD.token_hash OR NEW.title IS DISTINCT FROM OLD.title OR NEW.summary IS DISTINCT FROM OLD.summary OR NEW.root_cause IS DISTINCT FROM OLD.root_cause OR NEW.impact IS DISTINCT FROM OLD.impact OR NEW.published_at IS DISTINCT FROM OLD.published_at THEN RAISE EXCEPTION ''published postmortem content is immutable''; END IF; IF OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL OR NEW.revoked_at < OLD.published_at THEN RAISE EXCEPTION ''public postmortem revocation is one-way''; END IF; RETURN NEW; END;';
+      CREATE TRIGGER incident_public_postmortem_guard_update_trigger
+        BEFORE UPDATE ON incident_public_postmortems
+        FOR EACH ROW EXECUTE FUNCTION incident_public_postmortem_guard_update();
+    `
+  }
 ];

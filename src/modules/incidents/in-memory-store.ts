@@ -1,6 +1,6 @@
 import type { AutomaticIncidentResult, IncidentStore } from './store.ts';
 import type { IncidentAlertCreateInput, IncidentAlertMutationResult, IncidentAlertPreferences, IncidentAlertRecord } from './alert-controls.ts';
-import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentRecord, IncidentStatus, IncidentLifecycleMutationResult, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord } from './types.ts';
+import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentRecord, IncidentStatus, IncidentLifecycleMutationResult, IncidentPublicPostmortemRecord, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord } from './types.ts';
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const boundedTake = (take: number): number => Math.max(1, Math.floor(take));
@@ -15,6 +15,7 @@ export class InMemoryIncidentStore implements IncidentStore {
   private readonly runbookAuditEvents = new Map<string, RunbookAuditEventRecord>();
   private readonly alertPreferences = new Map<string, IncidentAlertPreferences>();
   private readonly alerts = new Map<string, IncidentAlertRecord>();
+  private readonly publicPostmortems = new Map<string, IncidentPublicPostmortemRecord>();
 
   async createManual(incident: IncidentRecord, event: IncidentEventRecord): Promise<IncidentRecord> {
     if (this.incidents.has(incident.id) || this.events.has(event.id)) throw new Error('incident_id_conflict');
@@ -315,5 +316,47 @@ export class InMemoryIncidentStore implements IncidentStore {
       .slice(0, boundedTake(take)).map(copy);
   }
 
+
+
+  async createPublicPostmortem(record: IncidentPublicPostmortemRecord, event: IncidentEventRecord): Promise<IncidentPublicPostmortemRecord | null> {
+    const incident = this.incidents.get(record.incidentId);
+    if (!incident || incident.ownerId !== record.ownerId) return null;
+    if (event.eventType !== 'incident.postmortem.published' || event.ownerId !== record.ownerId ||
+      event.incidentId !== record.incidentId || event.actorKind !== 'user' || event.actorId !== record.ownerId) {
+      throw new Error('incident_postmortem_publish_event_scope_mismatch');
+    }
+    if ([...this.publicPostmortems.values()].some((item) =>
+      item.ownerId === record.ownerId && item.incidentId === record.incidentId && item.revokedAt === null)) return null;
+    if (this.publicPostmortems.has(record.id) || this.events.has(event.id) ||
+      [...this.publicPostmortems.values()].some((item) => item.tokenHash === record.tokenHash)) {
+      throw new Error('incident_postmortem_publication_conflict');
+    }
+    this.publicPostmortems.set(record.id, copy(record));
+    this.events.set(event.id, copy(event));
+    return copy(record);
+  }
+
+  async getPublicPostmortemByTokenHash(tokenHash: string): Promise<IncidentPublicPostmortemRecord | null> {
+    const record = [...this.publicPostmortems.values()].find((item) =>
+      item.tokenHash === tokenHash && item.revokedAt === null);
+    return record ? copy(record) : null;
+  }
+
+  async revokePublicPostmortem(ownerId: string, publicationId: string, requestedAt: number, eventId: string): Promise<IncidentPublicPostmortemRecord | null> {
+    const current = this.publicPostmortems.get(publicationId);
+    if (!current || current.ownerId !== ownerId) return null;
+    if (current.revokedAt !== null) return copy(current);
+    const revokedAt = Math.max(requestedAt, current.publishedAt);
+    const updated = { ...current, revokedAt };
+    const event: IncidentEventRecord = {
+      id: eventId, incidentId: current.incidentId, ownerId, eventType: 'incident.postmortem.revoked',
+      actorKind: 'user', actorId: ownerId, source: null, externalEventId: null,
+      payload: { publicationId }, occurredAt: revokedAt, createdAt: revokedAt,
+    };
+    if (this.events.has(event.id)) throw new Error('incident_postmortem_revoke_event_conflict');
+    this.publicPostmortems.set(publicationId, copy(updated));
+    this.events.set(event.id, copy(event));
+    return copy(updated);
+  }
 
 }

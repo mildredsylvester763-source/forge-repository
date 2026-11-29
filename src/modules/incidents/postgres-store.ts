@@ -1,7 +1,7 @@
 import { withTransaction, type SqlPool } from '../../kernel/sql.ts';
 import type { AutomaticIncidentResult, IncidentStore } from './store.ts';
 import type { IncidentAlertCreateInput, IncidentAlertMutationResult, IncidentAlertPreferences, IncidentAlertRecord } from './alert-controls.ts';
-import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentRecord, IncidentStatus, IncidentLifecycleMutationResult, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord } from './types.ts';
+import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentRecord, IncidentStatus, IncidentLifecycleMutationResult, IncidentPublicPostmortemRecord, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord } from './types.ts';
 
 interface IncidentRow {
   id: string; owner_id: string; title: string; description: string; origin: 'manual' | 'automatic';
@@ -35,6 +35,15 @@ const actionItemRecord = (r: ActionItemRow): IncidentActionItemRecord => ({
   completedBy: r.completed_by, completedAt: r.completed_at === null ? null : Number(r.completed_at),
 });
 interface AlertPreferencesRow { owner_id:string; quiet_hours_json:string|null; minimum_repeat_interval_minutes:number|string; updated_at:number|string; }
+interface PublicPostmortemRow {
+  id:string; owner_id:string; incident_id:string; token_hash:string; title:string; summary:string;
+  root_cause:string; impact:string; published_at:number|string; revoked_at:number|string|null;
+}
+const publicPostmortemRecord=(r:PublicPostmortemRow):IncidentPublicPostmortemRecord=>({
+  id:r.id,ownerId:r.owner_id,incidentId:r.incident_id,tokenHash:r.token_hash,title:r.title,
+  summary:r.summary,rootCause:r.root_cause,impact:r.impact,publishedAt:Number(r.published_at),
+  revokedAt:r.revoked_at===null?null:Number(r.revoked_at),
+});
 interface AlertRow { id:string; owner_id:string; incident_id:string; source:string; signal:string; occurrence_count:number|string; first_event_id:string; last_event_id:string; first_occurred_at:number|string; last_occurred_at:number|string; available_at:number|string; status:'pending'|'read'; created_at:number|string; read_at:number|string|null; }
 const alertPreferencesRecord=(r:AlertPreferencesRow):IncidentAlertPreferences=>({ownerId:r.owner_id,quietHours:r.quiet_hours_json===null?null:JSON.parse(r.quiet_hours_json) as IncidentAlertPreferences['quietHours'],minimumRepeatIntervalMinutes:Number(r.minimum_repeat_interval_minutes),updatedAt:Number(r.updated_at)});
 const alertRecord=(r:AlertRow):IncidentAlertRecord=>({id:r.id,ownerId:r.owner_id,incidentId:r.incident_id,source:r.source,signal:r.signal,occurrenceCount:Number(r.occurrence_count),firstEventId:r.first_event_id,lastEventId:r.last_event_id,firstOccurredAt:Number(r.first_occurred_at),lastOccurredAt:Number(r.last_occurred_at),availableAt:Number(r.available_at),status:r.status,createdAt:Number(r.created_at),readAt:r.read_at===null?null:Number(r.read_at)});
@@ -507,5 +516,46 @@ export class PostgresIncidentStore implements IncidentStore {
     return result.rows.map(runbookAuditEventRecord);
   }
 
+
+
+  async createPublicPostmortem(record: IncidentPublicPostmortemRecord, event: IncidentEventRecord): Promise<IncidentPublicPostmortemRecord | null> {
+    return withTransaction(this.pool,async(conn)=>{
+      if(event.eventType!=='incident.postmortem.published'||event.ownerId!==record.ownerId||
+        event.incidentId!==record.incidentId||event.actorKind!=='user'||event.actorId!==record.ownerId) {
+        throw new Error('incident_postmortem_publish_event_scope_mismatch');
+      }
+      const incident=await conn.query<{id:string}>('SELECT id FROM incidents WHERE owner_id=$1 AND id=$2 FOR UPDATE',[record.ownerId,record.incidentId]);
+      if(!incident.rows[0])return null;
+      const active=await conn.query<{id:string}>('SELECT id FROM incident_public_postmortems WHERE owner_id=$1 AND incident_id=$2 AND revoked_at IS NULL',[record.ownerId,record.incidentId]);
+      if(active.rows[0])return null;
+      await conn.query(`INSERT INTO incident_public_postmortems
+        (id,owner_id,incident_id,token_hash,title,summary,root_cause,impact,published_at,revoked_at)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,NULL)`,[
+        record.id,record.ownerId,record.incidentId,record.tokenHash,record.title,record.summary,
+        record.rootCause,record.impact,record.publishedAt,
+      ]);
+      await this.insertEvent(conn,event);
+      return record;
+    });
+  }
+
+  async getPublicPostmortemByTokenHash(tokenHash: string): Promise<IncidentPublicPostmortemRecord | null> {
+    const result=await this.pool.query<PublicPostmortemRow>('SELECT * FROM incident_public_postmortems WHERE token_hash=$1 AND revoked_at IS NULL',[tokenHash]);
+    return result.rows[0]?publicPostmortemRecord(result.rows[0]):null;
+  }
+
+  async revokePublicPostmortem(ownerId: string, publicationId: string, requestedAt: number, eventId: string): Promise<IncidentPublicPostmortemRecord | null> {
+    return withTransaction(this.pool,async(conn)=>{
+      const found=await conn.query<PublicPostmortemRow>('SELECT * FROM incident_public_postmortems WHERE owner_id=$1 AND id=$2 FOR UPDATE',[ownerId,publicationId]);
+      if(!found.rows[0])return null;
+      const current=publicPostmortemRecord(found.rows[0]);
+      if(current.revokedAt!==null)return current;
+      const revokedAt=Math.max(requestedAt,current.publishedAt);
+      const updated=await conn.query<PublicPostmortemRow>('UPDATE incident_public_postmortems SET revoked_at=$1 WHERE owner_id=$2 AND id=$3 AND revoked_at IS NULL RETURNING *',[revokedAt,ownerId,publicationId]);
+      if(!updated.rows[0])return null;
+      await this.insertEvent(conn,{id:eventId,incidentId:current.incidentId,ownerId,eventType:'incident.postmortem.revoked',actorKind:'user',actorId:ownerId,source:null,externalEventId:null,payload:{publicationId},occurredAt:revokedAt,createdAt:revokedAt});
+      return publicPostmortemRecord(updated.rows[0]);
+    });
+  }
 
 }

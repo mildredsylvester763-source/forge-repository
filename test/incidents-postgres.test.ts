@@ -464,3 +464,38 @@ it('seals security incident evidence once under concurrent PostgreSQL requests',
     await testPool.cleanup();
   }
 });
+
+
+it('persists owner-approved public postmortems and revocation in PostgreSQL', async (t) => {
+  const testPool = await makeTestPool();
+  try {
+    if (!testPool.real) { t.skip('requires the CI PostgreSQL service'); return; }
+    const now = Date.UTC(2026, 10, 29, 13, 0);
+    const ownerId = randomUUID();
+    await testPool.pool.query(
+      'INSERT INTO users (id,email,display_name,password_hash,status,created_at,updated_at,password_changed_at,password_compromised_at,version) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+      [ownerId, 'incident-postmortem-pg-' + ownerId + '@forge.test', 'Public Postmortem PG', 'test-hash', 'active', now, now, now, null, 1],
+    );
+    const store = new PostgresIncidentStore(testPool.pool);
+    const service = new IncidentService(store, () => now);
+    const incident = await service.declareManual(ownerId, { title: 'PG postmortem publication test' });
+    const published = await service.publishPostmortem(ownerId, {
+      incidentId: incident.id,
+      title: 'Database outage review',
+      summary: 'A database outage affected a subset of requests.',
+      rootCause: 'The primary database became unavailable.',
+      impact: 'Some write operations were temporarily rejected.',
+    });
+    assert.match(published.publicToken, /^[A-Za-z0-9_-]{43}$/);
+    assert.equal((await service.getPublicPostmortem(published.publicToken))?.title, 'Database outage review');
+    const revoked = await service.revokePublicPostmortem(ownerId, published.publicationId);
+    assert.equal(revoked.revoked, true);
+    assert.equal(await service.getPublicPostmortem(published.publicToken), null);
+    const events = await store.listEvents(ownerId, incident.id, 20);
+    assert.deepEqual(events.filter((event) => event.eventType.startsWith('incident.postmortem.'))
+      .map((event) => event.eventType), ['incident.postmortem.published', 'incident.postmortem.revoked']);
+  } finally {
+    await testPool.pool.end();
+    await testPool.cleanup();
+  }
+});

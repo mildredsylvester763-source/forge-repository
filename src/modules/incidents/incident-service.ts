@@ -1,10 +1,10 @@
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { AppError } from '../../kernel/errors.ts';
 import type { Clock } from '../../kernel/clock.ts';
 import type { AutomaticIncidentResult, IncidentStore } from './store.ts';
 import { defaultIncidentAlertPreferences, parseIncidentAlertPreferences, quietHoursEndAt, type IncidentAlertCreateInput, type IncidentAlertInbox, type IncidentAlertPreferences, type IncidentAlertRecord } from './alert-controls.ts';
 import { calculateIncidentBlastRadius, estimateIncidentCustomerImpact, parseIncidentBlastRadiusInput, type IncidentBlastRadiusResult, type IncidentCustomerImpactEstimate } from './blast-radius.ts';
-import type { CompleteRunbookStepInput, CreateIncidentActionItemInput, CreateRunbookInput, CreateRunbookFromLearningLoopInput, DeclareAutomaticIncidentInput, DeclareManualIncidentInput, IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentAutoTrigger, IncidentEventRecord, IncidentLearningAlertCandidate, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentLearningTestCandidate, IncidentLifecycleMutationResult, IncidentMobileAction, IncidentMobileActionResult, IncidentMobileInbox, IncidentAnalyticsResult, IncidentMetric, IncidentPostmortemDraft, IncidentDrillMode, IncidentDrillRecord, CreateIncidentDrillInput, IncidentRecord, IncidentSecurityEvidenceSnapshot, IncidentSecurityModeView, IncidentReplayResult, SimilarPastIncidentMatch, SimilarPastIncidentSearchResult, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookRecord, RunbookStepDefinition } from './types.ts';
+import type { CompleteRunbookStepInput, CreateIncidentActionItemInput, CreateRunbookInput, CreateRunbookFromLearningLoopInput, DeclareAutomaticIncidentInput, DeclareManualIncidentInput, IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentAutoTrigger, IncidentEventRecord, IncidentLearningAlertCandidate, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentLearningTestCandidate, IncidentLifecycleMutationResult, IncidentMobileAction, IncidentMobileActionResult, IncidentMobileInbox, IncidentAnalyticsResult, IncidentMetric, IncidentPostmortemDraft, IncidentDrillMode, IncidentDrillRecord, CreateIncidentDrillInput, IncidentRecord, IncidentSecurityEvidenceSnapshot, IncidentSecurityModeView, IncidentReplayResult, IncidentPublicPostmortemRecord, IncidentPublicPostmortemView, PublishIncidentPostmortemInput, SimilarPastIncidentMatch, SimilarPastIncidentSearchResult, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookRecord, RunbookStepDefinition } from './types.ts';
 
 export type IncidentServiceResult = AutomaticIncidentResult;
 
@@ -428,6 +428,71 @@ export class IncidentService {
   }
 
   /** Build a reviewable postmortem draft without asserting facts absent from the event stream. */
+  /**
+   * OB-075: this owner-authenticated call is the explicit publication approval.
+   * Only owner-authored text is made public; internal timeline and evidence are excluded.
+   */
+  async publishPostmortem(ownerId: string, input: PublishIncidentPostmortemInput): Promise<{
+    publicationId: string; publicToken: string; publicPath: string; publishedAt: number;
+  }> {
+    const incident = await this.get(ownerId, input.incidentId);
+    const title = cleanText(input.title, 'title', 2, 160);
+    const summary = cleanText(input.summary, 'summary', 5, 2000);
+    const rootCause = cleanText(input.rootCause, 'rootCause', 5, 5000);
+    const impact = cleanText(input.impact, 'impact', 5, 5000);
+    const publishedAt = this.clock();
+    const publicToken = randomBytes(32).toString('base64url');
+    const tokenHash = createHash('sha256').update(publicToken).digest('hex');
+    const record: IncidentPublicPostmortemRecord = {
+      id: randomUUID(), ownerId, incidentId: incident.id, tokenHash,
+      title, summary, rootCause, impact, publishedAt, revokedAt: null,
+    };
+    const contentSha256 = createHash('sha256')
+      .update(JSON.stringify({ title, summary, rootCause, impact }))
+      .digest('hex');
+    const event: IncidentEventRecord = {
+      id: randomUUID(), incidentId: incident.id, ownerId,
+      eventType: 'incident.postmortem.published',
+      actorKind: 'user', actorId: ownerId, source: null, externalEventId: null,
+      payload: { publicationId: record.id, contentSha256, approvedBy: ownerId },
+      occurredAt: publishedAt, createdAt: publishedAt,
+    };
+    const created = await this.store.createPublicPostmortem(record, event);
+    if (!created) {
+      throw new AppError(409, 'incident_postmortem_publication_conflict',
+        'An active public postmortem already exists for this incident. Revoke it before publishing a replacement.');
+    }
+    return {
+      publicationId: created.id,
+      publicToken,
+      publicPath: '/v1/public/postmortems/get',
+      publishedAt: created.publishedAt,
+    };
+  }
+
+  async getPublicPostmortem(publicToken: string): Promise<IncidentPublicPostmortemView | null> {
+    if (typeof publicToken !== 'string' || !/^[A-Za-z0-9_-]{43}$/.test(publicToken)) return null;
+    const tokenHash = createHash('sha256').update(publicToken).digest('hex');
+    const record = await this.store.getPublicPostmortemByTokenHash(tokenHash);
+    if (!record || record.revokedAt !== null) return null;
+    return {
+      title: record.title,
+      summary: record.summary,
+      rootCause: record.rootCause,
+      impact: record.impact,
+      publishedAt: record.publishedAt,
+    };
+  }
+
+  async revokePublicPostmortem(ownerId: string, publicationId: string): Promise<{
+    publicationId: string; revoked: boolean; revokedAt: number | null;
+  }> {
+    const id = validIdentifier(publicationId, 'publicationId');
+    const record = await this.store.revokePublicPostmortem(ownerId, id, this.clock(), randomUUID());
+    if (!record) throw new AppError(404, 'incident_postmortem_publication_not_found', 'Public postmortem publication not found.');
+    return { publicationId: record.id, revoked: record.revokedAt !== null, revokedAt: record.revokedAt };
+  }
+
   async draftPostmortem(ownerId: string, incidentId: string): Promise<IncidentPostmortemDraft> {
     const { incident, timeline } = await this.timeline(ownerId, incidentId);
     const entries = timeline.map((event) => {

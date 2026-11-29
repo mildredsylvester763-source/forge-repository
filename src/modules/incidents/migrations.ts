@@ -236,4 +236,37 @@ export const incidentMigrations: readonly Migration[] = [{
         BEGIN SELECT RAISE(ABORT, 'security incident evidence is preserved'); END;
     `
   }
+  ,{
+    version:9,
+    name:'owner_approved_public_postmortem_publication_and_revocation',
+    sql:`
+      CREATE TABLE incident_public_postmortems (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        incident_id TEXT NOT NULL,
+        token_hash TEXT NOT NULL UNIQUE CHECK (length(token_hash) = 64),
+        title TEXT NOT NULL CHECK (length(trim(title)) BETWEEN 2 AND 160),
+        summary TEXT NOT NULL CHECK (length(trim(summary)) BETWEEN 5 AND 2000),
+        root_cause TEXT NOT NULL CHECK (length(trim(root_cause)) BETWEEN 5 AND 5000),
+        impact TEXT NOT NULL CHECK (length(trim(impact)) BETWEEN 5 AND 5000),
+        published_at INTEGER NOT NULL CHECK (published_at >= 0),
+        revoked_at INTEGER,
+        FOREIGN KEY (incident_id,owner_id) REFERENCES incidents(id,owner_id) ON DELETE CASCADE,
+        CHECK (revoked_at IS NULL OR revoked_at >= published_at),
+        UNIQUE (id,owner_id)
+      ) STRICT;
+      CREATE UNIQUE INDEX incident_public_postmortem_one_active_idx
+        ON incident_public_postmortems(owner_id,incident_id) WHERE revoked_at IS NULL;
+      CREATE INDEX incident_public_postmortem_token_lookup_idx
+        ON incident_public_postmortems(token_hash,revoked_at);
+      CREATE TRIGGER incident_public_postmortem_content_immutable
+        BEFORE UPDATE OF id,owner_id,incident_id,token_hash,title,summary,root_cause,impact,published_at
+        ON incident_public_postmortems
+        BEGIN SELECT RAISE(ABORT, 'published postmortem content is immutable'); END;
+      CREATE TRIGGER incident_public_postmortem_revoke_once
+        BEFORE UPDATE OF revoked_at ON incident_public_postmortems
+        WHEN OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL OR NEW.revoked_at < OLD.published_at
+        BEGIN SELECT RAISE(ABORT, 'public postmortem revocation is one-way'); END;
+    `
+  }
 ];

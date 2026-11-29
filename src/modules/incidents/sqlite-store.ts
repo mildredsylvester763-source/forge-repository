@@ -1,7 +1,7 @@
 import { transaction, type Database } from '../../kernel/sqlite.ts';
 import type { AutomaticIncidentResult, IncidentStore } from './store.ts';
 import type { IncidentAlertCreateInput, IncidentAlertMutationResult, IncidentAlertPreferences, IncidentAlertRecord } from './alert-controls.ts';
-import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentRecord, IncidentStatus, IncidentLifecycleMutationResult, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord } from './types.ts';
+import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentRecord, IncidentStatus, IncidentLifecycleMutationResult, IncidentPublicPostmortemRecord, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord } from './types.ts';
 
 interface IncidentRow {
   id: string; owner_id: string; title: string; description: string; origin: 'manual' | 'automatic';
@@ -35,6 +35,15 @@ const actionItemRecord = (r: ActionItemRow): IncidentActionItemRecord => ({
   completedBy: r.completed_by, completedAt: r.completed_at === null ? null : Number(r.completed_at),
 });
 interface AlertPreferencesRow { owner_id:string; quiet_hours_json:string|null; minimum_repeat_interval_minutes:number; updated_at:number; }
+interface PublicPostmortemRow {
+  id:string; owner_id:string; incident_id:string; token_hash:string; title:string; summary:string;
+  root_cause:string; impact:string; published_at:number; revoked_at:number|null;
+}
+const publicPostmortemRecord=(r:PublicPostmortemRow):IncidentPublicPostmortemRecord=>({
+  id:r.id,ownerId:r.owner_id,incidentId:r.incident_id,tokenHash:r.token_hash,title:r.title,
+  summary:r.summary,rootCause:r.root_cause,impact:r.impact,publishedAt:Number(r.published_at),
+  revokedAt:r.revoked_at===null?null:Number(r.revoked_at),
+});
 interface AlertRow { id:string; owner_id:string; incident_id:string; source:string; signal:string; occurrence_count:number; first_event_id:string; last_event_id:string; first_occurred_at:number; last_occurred_at:number; available_at:number; status:'pending'|'read'; created_at:number; read_at:number|null; }
 const alertPreferencesRecord=(r:AlertPreferencesRow):IncidentAlertPreferences=>({ownerId:r.owner_id,quietHours:r.quiet_hours_json===null?null:JSON.parse(r.quiet_hours_json) as IncidentAlertPreferences['quietHours'],minimumRepeatIntervalMinutes:Number(r.minimum_repeat_interval_minutes),updatedAt:Number(r.updated_at)});
 const alertRecord=(r:AlertRow):IncidentAlertRecord=>({id:r.id,ownerId:r.owner_id,incidentId:r.incident_id,source:r.source,signal:r.signal,occurrenceCount:Number(r.occurrence_count),firstEventId:r.first_event_id,lastEventId:r.last_event_id,firstOccurredAt:Number(r.first_occurred_at),lastOccurredAt:Number(r.last_occurred_at),availableAt:Number(r.available_at),status:r.status,createdAt:Number(r.created_at),readAt:r.read_at===null?null:Number(r.read_at)});
@@ -516,5 +525,51 @@ export class SqliteIncidentStore implements IncidentStore {
     return rows.map(runbookAuditEventRecord);
   }
 
+
+
+  async createPublicPostmortem(record: IncidentPublicPostmortemRecord, event: IncidentEventRecord): Promise<IncidentPublicPostmortemRecord | null> {
+    return transaction(this.db, () => {
+      if (event.eventType !== 'incident.postmortem.published' || event.ownerId !== record.ownerId ||
+        event.incidentId !== record.incidentId || event.actorKind !== 'user' || event.actorId !== record.ownerId) {
+        throw new Error('incident_postmortem_publish_event_scope_mismatch');
+      }
+      const incident = this.db.prepare('SELECT id FROM incidents WHERE owner_id=? AND id=?')
+        .get(record.ownerId, record.incidentId);
+      if (!incident) return null;
+      const active = this.db.prepare('SELECT id FROM incident_public_postmortems WHERE owner_id=? AND incident_id=? AND revoked_at IS NULL')
+        .get(record.ownerId, record.incidentId);
+      if (active) return null;
+      this.db.prepare(`INSERT INTO incident_public_postmortems
+        (id,owner_id,incident_id,token_hash,title,summary,root_cause,impact,published_at,revoked_at)
+        VALUES (?,?,?,?,?,?,?,?,?,NULL)`).run(
+        record.id,record.ownerId,record.incidentId,record.tokenHash,record.title,record.summary,
+        record.rootCause,record.impact,record.publishedAt,
+      );
+      this.insertEvent(event);
+      return record;
+    });
+  }
+
+  async getPublicPostmortemByTokenHash(tokenHash: string): Promise<IncidentPublicPostmortemRecord | null> {
+    const row=this.db.prepare('SELECT * FROM incident_public_postmortems WHERE token_hash=? AND revoked_at IS NULL')
+      .get(tokenHash) as PublicPostmortemRow|undefined;
+    return row?publicPostmortemRecord(row):null;
+  }
+
+  async revokePublicPostmortem(ownerId: string, publicationId: string, requestedAt: number, eventId: string): Promise<IncidentPublicPostmortemRecord | null> {
+    return transaction(this.db,()=>{
+      const row=this.db.prepare('SELECT * FROM incident_public_postmortems WHERE owner_id=? AND id=?')
+        .get(ownerId,publicationId) as PublicPostmortemRow|undefined;
+      if(!row)return null;
+      const current=publicPostmortemRecord(row);
+      if(current.revokedAt!==null)return current;
+      const revokedAt=Math.max(requestedAt,current.publishedAt);
+      const result=this.db.prepare('UPDATE incident_public_postmortems SET revoked_at=? WHERE owner_id=? AND id=? AND revoked_at IS NULL')
+        .run(revokedAt,ownerId,publicationId);
+      if(result.changes!==1)return null;
+      this.insertEvent({id:eventId,incidentId:current.incidentId,ownerId,eventType:'incident.postmortem.revoked',actorKind:'user',actorId:ownerId,source:null,externalEventId:null,payload:{publicationId},occurredAt:revokedAt,createdAt:revokedAt});
+      return {...current,revokedAt};
+    });
+  }
 
 }

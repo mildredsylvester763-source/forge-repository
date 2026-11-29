@@ -358,3 +358,35 @@ export interface IncidentReplayResult {
   readonly durationMs: number;
   readonly frames: readonly IncidentReplayFrame[];
 }
+
+
+/** Public content is manually authored and approved by the incident owner before publication. */
+export interface IncidentPublicPostmortemRecord {
+  readonly id: string;
+  readonly ownerId: string;
+  readonly incidentId: string;
+  readonly tokenHash: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly rootCause: string;
+  readonly impact: string;
+  readonly publishedAt: number;
+  readonly revokedAt: number | null;
+}
+
+export interface IncidentPublicPostmortemView {
+  readonly title: string;
+  readonly summary: string;
+  readonly rootCause: string;
+  readonly impact: string;
+  readonly publishedAt: number;
+}
+
+
+export interface PublishIncidentPostmortemInput {
+  readonly incidentId: string;
+  readonly title: string;
+  readonly summary: string;
+  readonly rootCause: string;
+  readonly impact: string;
+}
