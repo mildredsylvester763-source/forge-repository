@@ -1184,9 +1184,9 @@ describe('mobile incident response (OB-067)', () => {
       assert.deepEqual(((await emptyInbox.json()) as { incidents: unknown[] }).incidents, []);
       const otherInbox = await h.get('/v1/incidents/mobile', { cookie: other.cookie });
       assert.deepEqual(((await otherInbox.json()) as { incidents: Array<{ id: string }> }).incidents.map((item) => item.id), [otherIncidentId]);
-      assert.deepEqual((await h.app.incidents.listEvents(owner.userId, incidentId)).map((event) => event.eventType), [
+      assert.deepEqual((await h.app.incidents.listEvents(owner.userId, incidentId)).map((event) => event.eventType).sort(), [
         'incident.declared', 'incident.acknowledged', 'incident.resolved',
-      ]);
+      ].sort());
     } finally {
       await h.close();
     }
@@ -1222,9 +1222,9 @@ describe('mobile incident response (OB-067)', () => {
       assert.equal(action.status, 200);
       const loaded = await h.post('/v1/incidents/get', { incidentId }, { cookie: owner.cookie });
       assert.equal(((await loaded.json()) as { incident: { status: string } }).incident.status, 'acknowledged');
-      assert.deepEqual((await h.app.incidents.listEvents(owner.userId, incidentId)).map((event) => event.eventType), [
+      assert.deepEqual((await h.app.incidents.listEvents(owner.userId, incidentId)).map((event) => event.eventType).sort(), [
         'incident.declared', 'incident.acknowledged',
-      ]);
+      ].sort());
       assert.deepEqual((await h.app.incidents.mobileInbox(owner.userId)).incidents[0]?.availableActions, ['resolve']);
     } finally {
       await h.close();

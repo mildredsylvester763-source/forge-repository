@@ -123,7 +123,7 @@ export class IncidentService {
     };
     const preferences = await this.getAlertPreferences(ownerId);
     const alertInput: IncidentAlertCreateInput = {
-      id: randomUUID(), ownerId, incidentId: incident.id, source, signal, eventId,
+      id: event.id, ownerId, incidentId: incident.id, source, signal, eventId,
       occurredAt: now,
       availableAt: quietHoursEndAt(now, preferences.quietHours),
       repeatIntervalMs: preferences.minimumRepeatIntervalMinutes * 60_000,
