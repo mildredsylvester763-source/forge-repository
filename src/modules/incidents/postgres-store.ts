@@ -174,7 +174,7 @@ export class PostgresIncidentStore implements IncidentStore {
         const saved=await conn.query<AlertRow>(`INSERT INTO incident_alerts (id,owner_id,incident_id,source,signal,occurrence_count,first_event_id,last_event_id,first_occurred_at,last_occurred_at,available_at,status,created_at,read_at)
           VALUES ($1,$2,$3,$4,$5,1,$6,$6,$7,$7,$8,'pending',$7,NULL)
           ON CONFLICT (owner_id,source,signal) WHERE status='pending'
-          DO UPDATE SET incident_id=EXCLUDED.incident_id,occurrence_count=incident_alerts.occurrence_count+1,last_event_id=EXCLUDED.last_event_id,last_occurred_at=EXCLUDED.last_occurred_at,available_at=GREATEST(incident_alerts.available_at,EXCLUDED.available_at)
+          DO UPDATE SET incident_id=EXCLUDED.incident_id,occurrence_count=incident_alerts.occurrence_count+1,last_event_id=EXCLUDED.last_event_id,last_occurred_at=GREATEST(incident_alerts.last_occurred_at,EXCLUDED.last_occurred_at),available_at=GREATEST(incident_alerts.available_at,EXCLUDED.available_at)
           RETURNING *`,[alertInput.id,alertInput.ownerId,target.id,alertInput.source,alertInput.signal,alertInput.eventId,alertInput.occurredAt,availableAt]);
         if(!saved.rows[0])throw new Error('incident_alert_upsert_failed');
         alert=alertRecord(saved.rows[0]);

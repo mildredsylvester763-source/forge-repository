@@ -80,7 +80,9 @@ describe('quiet hours and alert-fatigue controls (OB-068)', () => {
     try {
       const owner = await signedIn(h, 'alert-controls-owner@forge.test');
       const free = await signedIn(h, 'alert-controls-free@forge.test');
+      const other = await signedIn(h, 'alert-controls-other@forge.test');
       await h.app.plans.setPlan(owner.userId, 'plus');
+      await h.app.plans.setPlan(other.userId, 'plus');
       assert.equal((await h.get('/v1/incidents/alert-controls')).status, 401);
       assert.equal((await h.get('/v1/incidents/alert-controls', { cookie: free.cookie })).status, 402);
       const invalid = await h.post('/v1/incidents/alert-controls', {
@@ -107,13 +109,13 @@ describe('quiet hours and alert-fatigue controls (OB-068)', () => {
       const marked = await h.post('/v1/incidents/alerts/read', { alertId: createdBody.alert.id }, { cookie: owner.cookie });
       assert.equal(marked.status, 200);
       assert.equal((await marked.json() as {changed:boolean}).changed, true);
-      const foreign = await h.post('/v1/incidents/alerts/read', { alertId: createdBody.alert.id }, { cookie: free.cookie });
+      const foreign = await h.post('/v1/incidents/alerts/read', { alertId: createdBody.alert.id }, { cookie: other.cookie });
       assert.equal(foreign.status, 404);
-      const exportResponse = await h.post('/v1/plans/account/export', {}, { cookie: owner.cookie });
+      const exportResponse = await h.post('/v1/account/export', {}, { cookie: owner.cookie });
       assert.equal(exportResponse.status, 200);
-      const exported = await exportResponse.json() as { data: { incidents: { alertPreferences: unknown; alerts: unknown[] } } };
-      assert.ok(exported.data.incidents.alertPreferences);
-      assert.equal(exported.data.incidents.alerts.length, 1);
+      const exported = await exportResponse.json() as { modules: { incidents: { alertPreferences: unknown; alerts: unknown[] } } };
+      assert.ok(exported.modules.incidents.alertPreferences);
+      assert.equal(exported.modules.incidents.alerts.length, 1);
     } finally { await h.close(); }
   });
 });

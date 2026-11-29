@@ -49,7 +49,7 @@ export class InMemoryIncidentStore implements IncidentStore {
   private insertOrCoalesceAlert(input:IncidentAlertCreateInput):IncidentAlertRecord{
     const pending=[...this.alerts.values()].find(item=>item.ownerId===input.ownerId&&item.source===input.source&&item.signal===input.signal&&item.status==='pending');
     if(pending){
-      const updated:IncidentAlertRecord={...pending,incidentId:input.incidentId,occurrenceCount:pending.occurrenceCount+1,lastEventId:input.eventId,lastOccurredAt:input.occurredAt,availableAt:Math.max(pending.availableAt,input.availableAt)};
+      const updated:IncidentAlertRecord={...pending,incidentId:input.incidentId,occurrenceCount:pending.occurrenceCount+1,lastEventId:input.eventId,lastOccurredAt:Math.max(pending.lastOccurredAt,input.occurredAt),availableAt:Math.max(pending.availableAt,input.availableAt)};
       this.alerts.set(updated.id,copy(updated));return copy(updated);
     }
     const previous=[...this.alerts.values()].filter(item=>item.ownerId===input.ownerId&&item.source===input.source&&item.signal===input.signal&&item.status==='read').sort((a,b)=>(b.readAt??0)-(a.readAt??0)||b.createdAt-a.createdAt)[0];
