@@ -1,4 +1,5 @@
 import type { AutomaticIncidentResult, IncidentStore } from './store.ts';
+import type { IncidentAlertCreateInput, IncidentAlertMutationResult, IncidentAlertPreferences, IncidentAlertRecord } from './alert-controls.ts';
 import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentRecord, IncidentStatus, IncidentLifecycleMutationResult, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord } from './types.ts';
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -12,6 +13,8 @@ export class InMemoryIncidentStore implements IncidentStore {
   private readonly runbooks = new Map<string, RunbookRecord>();
   private readonly runbookExecutions = new Map<string, RunbookExecutionRecord>();
   private readonly runbookAuditEvents = new Map<string, RunbookAuditEventRecord>();
+  private readonly alertPreferences = new Map<string, IncidentAlertPreferences>();
+  private readonly alerts = new Map<string, IncidentAlertRecord>();
 
   async createManual(incident: IncidentRecord, event: IncidentEventRecord): Promise<IncidentRecord> {
     if (this.incidents.has(incident.id) || this.events.has(event.id)) throw new Error('incident_id_conflict');
@@ -20,13 +23,13 @@ export class InMemoryIncidentStore implements IncidentStore {
     return copy(incident);
   }
 
-  async declareAutomatic(incident: IncidentRecord, event: IncidentEventRecord): Promise<AutomaticIncidentResult> {
+  async declareAutomatic(incident: IncidentRecord, event: IncidentEventRecord, alertInput?: IncidentAlertCreateInput): Promise<AutomaticIncidentResult> {
     const duplicateEvent = [...this.events.values()].find((item) =>
       item.ownerId === event.ownerId && item.source === event.source && item.externalEventId === event.externalEventId);
     if (duplicateEvent) {
       const existing = this.incidents.get(duplicateEvent.incidentId);
       if (!existing) throw new Error('incident_event_orphaned');
-      return { incident: copy(existing), duplicate: true, created: false };
+      return { incident: copy(existing), duplicate: true, created: false, alert: null };
     }
 
     const existing = incident.dedupeKey === null ? undefined : [...this.incidents.values()].find((item) =>
@@ -40,7 +43,27 @@ export class InMemoryIncidentStore implements IncidentStore {
     };
     if (!existing) this.incidents.set(incident.id, copy(incident));
     this.events.set(event.id, copy(storedEvent));
-    return { incident: copy(target), duplicate: false, created: !existing };
+    const alert=alertInput?this.insertOrCoalesceAlert({...alertInput,incidentId:target.id}):null;
+    return {incident:copy(target),duplicate:false,created:!existing,alert};
+  }
+  private insertOrCoalesceAlert(input:IncidentAlertCreateInput):IncidentAlertRecord{
+    const pending=[...this.alerts.values()].find(item=>item.ownerId===input.ownerId&&item.source===input.source&&item.signal===input.signal&&item.status==='pending');
+    if(pending){
+      const updated:IncidentAlertRecord={...pending,incidentId:input.incidentId,occurrenceCount:pending.occurrenceCount+1,lastEventId:input.eventId,lastOccurredAt:input.occurredAt,availableAt:Math.max(pending.availableAt,input.availableAt)};
+      this.alerts.set(updated.id,copy(updated));return copy(updated);
+    }
+    const previous=[...this.alerts.values()].filter(item=>item.ownerId===input.ownerId&&item.source===input.source&&item.signal===input.signal&&item.status==='read').sort((a,b)=>(b.readAt??0)-(a.readAt??0)||b.createdAt-a.createdAt)[0];
+    const availableAt=Math.max(input.availableAt,previous?.readAt===null||previous?.readAt===undefined?0:previous.readAt+input.repeatIntervalMs);
+    const alert:IncidentAlertRecord={id:input.id,ownerId:input.ownerId,incidentId:input.incidentId,source:input.source,signal:input.signal,occurrenceCount:1,firstEventId:input.eventId,lastEventId:input.eventId,firstOccurredAt:input.occurredAt,lastOccurredAt:input.occurredAt,availableAt,status:'pending',createdAt:input.occurredAt,readAt:null};
+    this.alerts.set(alert.id,copy(alert));return copy(alert);
+  }
+  async getAlertPreferences(ownerId:string):Promise<IncidentAlertPreferences|null>{const value=this.alertPreferences.get(ownerId);return value?copy(value):null;}
+  async saveAlertPreferences(preferences:IncidentAlertPreferences):Promise<IncidentAlertPreferences>{this.alertPreferences.set(preferences.ownerId,copy(preferences));return copy(preferences);}
+  async listAlertsByOwner(ownerId:string,take:number):Promise<IncidentAlertRecord[]>{return [...this.alerts.values()].filter(item=>item.ownerId===ownerId).sort((a,b)=>(a.status===b.status?0:a.status==='pending'?-1:1)||b.createdAt-a.createdAt||b.id.localeCompare(a.id)).slice(0,boundedTake(take)).map(copy);}
+  async markAlertRead(ownerId:string,alertId:string,readAt:number):Promise<IncidentAlertMutationResult|null>{
+    const current=this.alerts.get(alertId);if(!current||current.ownerId!==ownerId)return null;
+    if(current.status==='read'||current.availableAt>readAt)return {alert:copy(current),changed:false};
+    const updated:IncidentAlertRecord={...current,status:'read',readAt};this.alerts.set(alertId,copy(updated));return {alert:copy(updated),changed:true};
   }
 
   async get(ownerId: string, incidentId: string): Promise<IncidentRecord | null> {

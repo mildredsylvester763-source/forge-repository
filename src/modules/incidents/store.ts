@@ -1,3 +1,4 @@
+import type { IncidentAlertCreateInput, IncidentAlertMutationResult, IncidentAlertPreferences, IncidentAlertRecord } from './alert-controls.ts';
 import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentLifecycleMutationResult, IncidentRecord, IncidentStatus, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord } from './types.ts';
 
 export interface AutomaticIncidentResult {
@@ -6,11 +7,16 @@ export interface AutomaticIncidentResult {
   readonly duplicate: boolean;
   /** True only when this signal created a new incident rather than joining an open one. */
   readonly created: boolean;
+  readonly alert: IncidentAlertRecord | null;
 }
 
 export interface IncidentStore {
   createManual(incident: IncidentRecord, event: IncidentEventRecord): Promise<IncidentRecord>;
-  declareAutomatic(incident: IncidentRecord, event: IncidentEventRecord): Promise<AutomaticIncidentResult>;
+  declareAutomatic(incident: IncidentRecord, event: IncidentEventRecord, alert?: IncidentAlertCreateInput): Promise<AutomaticIncidentResult>;
+  getAlertPreferences(ownerId: string): Promise<IncidentAlertPreferences | null>;
+  saveAlertPreferences(preferences: IncidentAlertPreferences): Promise<IncidentAlertPreferences>;
+  listAlertsByOwner(ownerId: string, take: number): Promise<IncidentAlertRecord[]>;
+  markAlertRead(ownerId: string, alertId: string, readAt: number): Promise<IncidentAlertMutationResult | null>;
   get(ownerId: string, incidentId: string): Promise<IncidentRecord | null>;
   transition(ownerId: string, incidentId: string, status: IncidentStatus, event: IncidentEventRecord): Promise<IncidentLifecycleMutationResult | null>;
   listByOwner(ownerId: string, take: number): Promise<IncidentRecord[]>;

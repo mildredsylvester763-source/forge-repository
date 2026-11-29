@@ -199,4 +199,29 @@ export const incidentMigrations: readonly Migration[] = [{
     `
   }
   ,{version:6,name:'incident_lifecycle_state_for_acknowledgement_and_resolution',sql:`ALTER TABLE incidents ADD COLUMN lifecycle_status TEXT NOT NULL DEFAULT 'open' CHECK (lifecycle_status IN ('open','acknowledged','resolved')); CREATE INDEX incidents_owner_lifecycle_created_idx ON incidents(owner_id,lifecycle_status,created_at DESC,id);`}
+  ,{version:7,name:'incident_alert_quiet_hours_and_fatigue_controls',sql:`
+    CREATE TABLE incident_alert_preferences (
+      owner_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      quiet_hours_json TEXT,
+      minimum_repeat_interval_minutes INTEGER NOT NULL DEFAULT 0 CHECK (minimum_repeat_interval_minutes BETWEEN 0 AND 1440),
+      updated_at INTEGER NOT NULL CHECK (updated_at >= 0)
+    ) STRICT;
+    CREATE TABLE incident_alerts (
+      id TEXT PRIMARY KEY, owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      incident_id TEXT NOT NULL, source TEXT NOT NULL CHECK (length(source) BETWEEN 1 AND 128),
+      signal TEXT NOT NULL CHECK (length(signal) BETWEEN 1 AND 128),
+      occurrence_count INTEGER NOT NULL CHECK (occurrence_count > 0),
+      first_event_id TEXT NOT NULL, last_event_id TEXT NOT NULL,
+      first_occurred_at INTEGER NOT NULL CHECK (first_occurred_at >= 0),
+      last_occurred_at INTEGER NOT NULL CHECK (last_occurred_at >= first_occurred_at),
+      available_at INTEGER NOT NULL CHECK (available_at >= 0),
+      status TEXT NOT NULL CHECK (status IN ('pending','read')),
+      created_at INTEGER NOT NULL CHECK (created_at >= 0), read_at INTEGER,
+      FOREIGN KEY (incident_id,owner_id) REFERENCES incidents(id,owner_id) ON DELETE CASCADE,
+      CHECK ((status='pending' AND read_at IS NULL) OR (status='read' AND read_at IS NOT NULL AND read_at >= created_at))
+    ) STRICT;
+    CREATE UNIQUE INDEX incident_alerts_pending_signal_idx ON incident_alerts(owner_id,source,signal) WHERE status='pending';
+    CREATE INDEX incident_alerts_owner_status_idx ON incident_alerts(owner_id,status,available_at,created_at DESC);
+    CREATE INDEX incident_alerts_owner_signal_created_idx ON incident_alerts(owner_id,source,signal,created_at DESC);
+  `}
 ];

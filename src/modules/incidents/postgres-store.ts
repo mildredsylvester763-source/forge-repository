@@ -1,5 +1,6 @@
 import { withTransaction, type SqlPool } from '../../kernel/sql.ts';
 import type { AutomaticIncidentResult, IncidentStore } from './store.ts';
+import type { IncidentAlertCreateInput, IncidentAlertMutationResult, IncidentAlertPreferences, IncidentAlertRecord } from './alert-controls.ts';
 import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentRecord, IncidentStatus, IncidentLifecycleMutationResult, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord } from './types.ts';
 
 interface IncidentRow {
@@ -33,6 +34,11 @@ const actionItemRecord = (r: ActionItemRow): IncidentActionItemRecord => ({
   status: r.status, createdBy: r.created_by, createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
   completedBy: r.completed_by, completedAt: r.completed_at === null ? null : Number(r.completed_at),
 });
+interface AlertPreferencesRow { owner_id:string; quiet_hours_json:string|null; minimum_repeat_interval_minutes:number|string; updated_at:number|string; }
+interface AlertRow { id:string; owner_id:string; incident_id:string; source:string; signal:string; occurrence_count:number|string; first_event_id:string; last_event_id:string; first_occurred_at:number|string; last_occurred_at:number|string; available_at:number|string; status:'pending'|'read'; created_at:number|string; read_at:number|string|null; }
+const alertPreferencesRecord=(r:AlertPreferencesRow):IncidentAlertPreferences=>({ownerId:r.owner_id,quietHours:r.quiet_hours_json===null?null:JSON.parse(r.quiet_hours_json) as IncidentAlertPreferences['quietHours'],minimumRepeatIntervalMinutes:Number(r.minimum_repeat_interval_minutes),updatedAt:Number(r.updated_at)});
+const alertRecord=(r:AlertRow):IncidentAlertRecord=>({id:r.id,ownerId:r.owner_id,incidentId:r.incident_id,source:r.source,signal:r.signal,occurrenceCount:Number(r.occurrence_count),firstEventId:r.first_event_id,lastEventId:r.last_event_id,firstOccurredAt:Number(r.first_occurred_at),lastOccurredAt:Number(r.last_occurred_at),availableAt:Number(r.available_at),status:r.status,createdAt:Number(r.created_at),readAt:r.read_at===null?null:Number(r.read_at)});
+
 interface LearningLoopRow {
   id: string; incident_id: string; owner_id: string; revision: number | string; fingerprint: string;
   evidence_event_ids_json: string; tests_json: string; alerts_json: string; runbook_updates_json: string; generated_at: number | string;
@@ -102,13 +108,13 @@ export class PostgresIncidentStore implements IncidentStore {
     });
   }
 
-  async declareAutomatic(incident: IncidentRecord, event: IncidentEventRecord): Promise<AutomaticIncidentResult> {
+  async declareAutomatic(incident: IncidentRecord, event: IncidentEventRecord, alertInput?: IncidentAlertCreateInput): Promise<AutomaticIncidentResult> {
     return withTransaction(this.pool, async (conn) => {
       const duplicate = await conn.query<IncidentRow>(`SELECT i.* FROM incident_events e
         JOIN incidents i ON i.id = e.incident_id
         WHERE e.owner_id = $1 AND e.source = $2 AND e.external_event_id = $3 LIMIT 1`,
       [event.ownerId, event.source, event.externalEventId]);
-      if (duplicate.rows[0]) return { incident: incidentRecord(duplicate.rows[0]), duplicate: true, created: false };
+      if (duplicate.rows[0]) return { incident: incidentRecord(duplicate.rows[0]), duplicate: true, created: false, alert: null };
 
       let target: IncidentRecord | undefined;
       if (incident.dedupeKey !== null) {
@@ -157,9 +163,23 @@ export class PostgresIncidentStore implements IncidentStore {
           WHERE e.owner_id = $1 AND e.source = $2 AND e.external_event_id = $3 LIMIT 1`,
         [event.ownerId, event.source, event.externalEventId]);
         if (!duplicateEvent.rows[0]) throw new Error('incident_event_conflict_without_existing_event');
-        return { incident: incidentRecord(duplicateEvent.rows[0]), duplicate: true, created: false };
+        return { incident: incidentRecord(duplicateEvent.rows[0]), duplicate: true, created: false, alert: null };
       }
-      return { incident: target, duplicate: false, created };
+      let alert:IncidentAlertRecord|null=null;
+      if(alertInput){
+        const previous=await conn.query<{read_at:number|string|null}>(`SELECT read_at FROM incident_alerts WHERE owner_id=$1 AND source=$2 AND signal=$3 AND status='read' ORDER BY read_at DESC,created_at DESC LIMIT 1`,[alertInput.ownerId,alertInput.source,alertInput.signal]);
+        const readAt=previous.rows[0]?.read_at;
+        const cooldownUntil=readAt===null||readAt===undefined?0:Number(readAt)+alertInput.repeatIntervalMs;
+        const availableAt=Math.max(alertInput.availableAt,cooldownUntil);
+        const saved=await conn.query<AlertRow>(`INSERT INTO incident_alerts (id,owner_id,incident_id,source,signal,occurrence_count,first_event_id,last_event_id,first_occurred_at,last_occurred_at,available_at,status,created_at,read_at)
+          VALUES ($1,$2,$3,$4,$5,1,$6,$6,$7,$7,$8,'pending',$7,NULL)
+          ON CONFLICT (owner_id,source,signal) WHERE status='pending'
+          DO UPDATE SET incident_id=EXCLUDED.incident_id,occurrence_count=incident_alerts.occurrence_count+1,last_event_id=EXCLUDED.last_event_id,last_occurred_at=EXCLUDED.last_occurred_at,available_at=GREATEST(incident_alerts.available_at,EXCLUDED.available_at)
+          RETURNING *`,[alertInput.id,alertInput.ownerId,target.id,alertInput.source,alertInput.signal,alertInput.eventId,alertInput.occurredAt,availableAt]);
+        if(!saved.rows[0])throw new Error('incident_alert_upsert_failed');
+        alert=alertRecord(saved.rows[0]);
+      }
+      return {incident:target,duplicate:false,created,alert};
     });
   }
 
@@ -434,6 +454,31 @@ export class PostgresIncidentStore implements IncidentStore {
         payload: { ...event.payload, executionStatus: finished ? 'completed' : 'in_progress' },
       });
       return { execution: runbookExecutionRecord(updated.rows[0]), changed: true };
+    });
+  }
+
+  async getAlertPreferences(ownerId:string):Promise<IncidentAlertPreferences|null>{
+    const result=await this.pool.query<AlertPreferencesRow>('SELECT * FROM incident_alert_preferences WHERE owner_id=$1',[ownerId]);
+    return result.rows[0]?alertPreferencesRecord(result.rows[0]):null;
+  }
+  async saveAlertPreferences(preferences:IncidentAlertPreferences):Promise<IncidentAlertPreferences>{
+    const result=await this.pool.query<AlertPreferencesRow>(`INSERT INTO incident_alert_preferences(owner_id,quiet_hours_json,minimum_repeat_interval_minutes,updated_at) VALUES ($1,$2,$3,$4)
+      ON CONFLICT(owner_id) DO UPDATE SET quiet_hours_json=EXCLUDED.quiet_hours_json,minimum_repeat_interval_minutes=EXCLUDED.minimum_repeat_interval_minutes,updated_at=EXCLUDED.updated_at RETURNING *`,[preferences.ownerId,preferences.quietHours===null?null:JSON.stringify(preferences.quietHours),preferences.minimumRepeatIntervalMinutes,preferences.updatedAt]);
+    if(!result.rows[0])throw new Error('incident_alert_preferences_save_failed');
+    return alertPreferencesRecord(result.rows[0]);
+  }
+  async listAlertsByOwner(ownerId:string,take:number):Promise<IncidentAlertRecord[]>{
+    const result=await this.pool.query<AlertRow>(`SELECT * FROM incident_alerts WHERE owner_id=$1 ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END,created_at DESC,id DESC LIMIT $2`,[ownerId,takeLimit(take)]);
+    return result.rows.map(alertRecord);
+  }
+  async markAlertRead(ownerId:string,alertId:string,readAt:number):Promise<IncidentAlertMutationResult|null>{
+    return withTransaction(this.pool,async conn=>{
+      const found=await conn.query<AlertRow>('SELECT * FROM incident_alerts WHERE owner_id=$1 AND id=$2 FOR UPDATE',[ownerId,alertId]);
+      if(!found.rows[0])return null;
+      const current=alertRecord(found.rows[0]);
+      if(current.status==='read'||current.availableAt>readAt)return {alert:current,changed:false};
+      const updated=await conn.query<AlertRow>(`UPDATE incident_alerts SET status='read',read_at=$3 WHERE owner_id=$1 AND id=$2 AND status='pending' RETURNING *`,[ownerId,alertId,readAt]);
+      return updated.rows[0]?{alert:alertRecord(updated.rows[0]),changed:true}:null;
     });
   }
 

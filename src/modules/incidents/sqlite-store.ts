@@ -1,5 +1,6 @@
 import { transaction, type Database } from '../../kernel/sqlite.ts';
 import type { AutomaticIncidentResult, IncidentStore } from './store.ts';
+import type { IncidentAlertCreateInput, IncidentAlertMutationResult, IncidentAlertPreferences, IncidentAlertRecord } from './alert-controls.ts';
 import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentRecord, IncidentStatus, IncidentLifecycleMutationResult, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord } from './types.ts';
 
 interface IncidentRow {
@@ -33,6 +34,11 @@ const actionItemRecord = (r: ActionItemRow): IncidentActionItemRecord => ({
   status: r.status, createdBy: r.created_by, createdAt: Number(r.created_at), updatedAt: Number(r.updated_at),
   completedBy: r.completed_by, completedAt: r.completed_at === null ? null : Number(r.completed_at),
 });
+interface AlertPreferencesRow { owner_id:string; quiet_hours_json:string|null; minimum_repeat_interval_minutes:number; updated_at:number; }
+interface AlertRow { id:string; owner_id:string; incident_id:string; source:string; signal:string; occurrence_count:number; first_event_id:string; last_event_id:string; first_occurred_at:number; last_occurred_at:number; available_at:number; status:'pending'|'read'; created_at:number; read_at:number|null; }
+const alertPreferencesRecord=(r:AlertPreferencesRow):IncidentAlertPreferences=>({ownerId:r.owner_id,quietHours:r.quiet_hours_json===null?null:JSON.parse(r.quiet_hours_json) as IncidentAlertPreferences['quietHours'],minimumRepeatIntervalMinutes:Number(r.minimum_repeat_interval_minutes),updatedAt:Number(r.updated_at)});
+const alertRecord=(r:AlertRow):IncidentAlertRecord=>({id:r.id,ownerId:r.owner_id,incidentId:r.incident_id,source:r.source,signal:r.signal,occurrenceCount:Number(r.occurrence_count),firstEventId:r.first_event_id,lastEventId:r.last_event_id,firstOccurredAt:Number(r.first_occurred_at),lastOccurredAt:Number(r.last_occurred_at),availableAt:Number(r.available_at),status:r.status,createdAt:Number(r.created_at),readAt:r.read_at===null?null:Number(r.read_at)});
+
 interface LearningLoopRow {
   id: string; incident_id: string; owner_id: string; revision: number; fingerprint: string;
   evidence_event_ids_json: string; tests_json: string; alerts_json: string; runbook_updates_json: string; generated_at: number;
@@ -102,13 +108,13 @@ export class SqliteIncidentStore implements IncidentStore {
     });
   }
 
-  async declareAutomatic(incident: IncidentRecord, event: IncidentEventRecord): Promise<AutomaticIncidentResult> {
+  async declareAutomatic(incident: IncidentRecord, event: IncidentEventRecord, alertInput?: IncidentAlertCreateInput): Promise<AutomaticIncidentResult> {
     return transaction(this.db, () => {
       const duplicate = this.db.prepare(`SELECT i.* FROM incident_events e
         JOIN incidents i ON i.id = e.incident_id
         WHERE e.owner_id = ? AND e.source = ? AND e.external_event_id = ? LIMIT 1`)
         .get(event.ownerId, event.source, event.externalEventId) as IncidentRow | undefined;
-      if (duplicate) return { incident: incidentRecord(duplicate), duplicate: true, created: false };
+      if (duplicate) return { incident: incidentRecord(duplicate), duplicate: true, created: false, alert: null };
 
       let target: IncidentRecord | undefined;
       if (incident.dedupeKey !== null) {
@@ -138,10 +144,24 @@ export class SqliteIncidentStore implements IncidentStore {
           WHERE e.owner_id = ? AND e.source = ? AND e.external_event_id = ? LIMIT 1`)
           .get(event.ownerId, event.source, event.externalEventId) as IncidentRow | undefined;
         if (!duplicateEvent) throw new Error('incident_event_conflict_without_existing_event');
-        return { incident: incidentRecord(duplicateEvent), duplicate: true, created: false };
+        return { incident: incidentRecord(duplicateEvent), duplicate: true, created: false, alert: null };
       }
-      return { incident: target, duplicate: false, created };
+      const alert=alertInput?this.insertOrCoalesceAlert({...alertInput,incidentId:target.id}):null;
+      return {incident:target,duplicate:false,created,alert};
     });
+  }
+
+  private insertOrCoalesceAlert(input:IncidentAlertCreateInput):IncidentAlertRecord {
+    const pending=this.db.prepare(`SELECT * FROM incident_alerts WHERE owner_id=? AND source=? AND signal=? AND status='pending' LIMIT 1`).get(input.ownerId,input.source,input.signal) as AlertRow|undefined;
+    if(pending){
+      this.db.prepare(`UPDATE incident_alerts SET incident_id=?,occurrence_count=occurrence_count+1,last_event_id=?,last_occurred_at=?,available_at=MAX(available_at,?) WHERE id=? AND status='pending'`).run(input.incidentId,input.eventId,input.occurredAt,input.availableAt,pending.id);
+      return alertRecord(this.db.prepare('SELECT * FROM incident_alerts WHERE id=?').get(pending.id) as AlertRow);
+    }
+    const previous=this.db.prepare(`SELECT read_at FROM incident_alerts WHERE owner_id=? AND source=? AND signal=? AND status='read' ORDER BY read_at DESC,created_at DESC LIMIT 1`).get(input.ownerId,input.source,input.signal) as {read_at:number|null}|undefined;
+    const cooldownUntil=previous?.read_at===null||previous?.read_at===undefined?0:Number(previous.read_at)+input.repeatIntervalMs;
+    const availableAt=Math.max(input.availableAt,cooldownUntil);
+    this.db.prepare(`INSERT INTO incident_alerts (id,owner_id,incident_id,source,signal,occurrence_count,first_event_id,last_event_id,first_occurred_at,last_occurred_at,available_at,status,created_at,read_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'pending',?,NULL)`).run(input.id,input.ownerId,input.incidentId,input.source,input.signal,1,input.eventId,input.eventId,input.occurredAt,input.occurredAt,availableAt,input.occurredAt);
+    return alertRecord(this.db.prepare('SELECT * FROM incident_alerts WHERE id=?').get(input.id) as AlertRow);
   }
 
   private insertEvent(event: IncidentEventRecord): void {
@@ -446,6 +466,29 @@ export class SqliteIncidentStore implements IncidentStore {
         payload: { ...event.payload, executionStatus: updated.status },
       });
       return { execution: updated, changed: true };
+    });
+  }
+
+  async getAlertPreferences(ownerId:string):Promise<IncidentAlertPreferences|null>{
+    const row=this.db.prepare('SELECT * FROM incident_alert_preferences WHERE owner_id=?').get(ownerId) as AlertPreferencesRow|undefined;
+    return row?alertPreferencesRecord(row):null;
+  }
+  async saveAlertPreferences(preferences:IncidentAlertPreferences):Promise<IncidentAlertPreferences>{
+    this.db.prepare(`INSERT INTO incident_alert_preferences(owner_id,quiet_hours_json,minimum_repeat_interval_minutes,updated_at) VALUES (?,?,?,?) ON CONFLICT(owner_id) DO UPDATE SET quiet_hours_json=excluded.quiet_hours_json,minimum_repeat_interval_minutes=excluded.minimum_repeat_interval_minutes,updated_at=excluded.updated_at`).run(preferences.ownerId,preferences.quietHours===null?null:JSON.stringify(preferences.quietHours),preferences.minimumRepeatIntervalMinutes,preferences.updatedAt);
+    return alertPreferencesRecord(this.db.prepare('SELECT * FROM incident_alert_preferences WHERE owner_id=?').get(preferences.ownerId) as AlertPreferencesRow);
+  }
+  async listAlertsByOwner(ownerId:string,take:number):Promise<IncidentAlertRecord[]>{
+    const rows=this.db.prepare(`SELECT * FROM incident_alerts WHERE owner_id=? ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END,created_at DESC,id DESC LIMIT ?`).all(ownerId,takeLimit(take)) as unknown as AlertRow[];
+    return rows.map(alertRecord);
+  }
+  async markAlertRead(ownerId:string,alertId:string,readAt:number):Promise<IncidentAlertMutationResult|null>{
+    return transaction(this.db,()=>{
+      const row=this.db.prepare('SELECT * FROM incident_alerts WHERE owner_id=? AND id=?').get(ownerId,alertId) as AlertRow|undefined;
+      if(!row)return null;
+      const current=alertRecord(row);
+      if(current.status==='read'||current.availableAt>readAt)return {alert:current,changed:false};
+      this.db.prepare(`UPDATE incident_alerts SET status='read',read_at=? WHERE owner_id=? AND id=? AND status='pending'`).run(readAt,ownerId,alertId);
+      return {alert:alertRecord(this.db.prepare('SELECT * FROM incident_alerts WHERE owner_id=? AND id=?').get(ownerId,alertId) as AlertRow),changed:true};
     });
   }
 

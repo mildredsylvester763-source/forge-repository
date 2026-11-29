@@ -11,3 +11,6 @@ export type { IncidentRecord, IncidentEventRecord, IncidentOrigin, IncidentStatu
 
 export type { CustomerServiceMapping, ServiceRegionMapping, IncidentBlastRadiusInput, IncidentBlastRadiusResult } from './blast-radius.ts';
 export type { IncidentCustomerImpactEstimate } from './blast-radius.ts';
+
+export { defaultIncidentAlertPreferences, parseIncidentAlertPreferences, quietHoursEndAt } from './alert-controls.ts';
+export type { IncidentQuietHours, IncidentAlertPreferences, IncidentAlertCreateInput, IncidentAlertRecord, IncidentAlertMutationResult, IncidentAlertInboxItem, IncidentAlertInbox } from './alert-controls.ts';
