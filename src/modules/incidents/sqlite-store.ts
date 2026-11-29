@@ -152,9 +152,9 @@ export class SqliteIncidentStore implements IncidentStore {
   }
 
   private insertOrCoalesceAlert(input:IncidentAlertCreateInput):IncidentAlertRecord {
-    const pending=this.db.prepare(`SELECT * FROM incident_alerts WHERE owner_id=? AND source=? AND signal=? AND status='pending' LIMIT 1`).get(input.ownerId,input.source,input.signal) as AlertRow|undefined;
+    const pending=this.db.prepare(`SELECT * FROM incident_alerts WHERE owner_id=? AND source=? AND signal=? AND status='pending' LIMIT 1`).get(input.ownerId,input.source,input.signal) as unknown as AlertRow|undefined;
     if(pending){
-      this.db.prepare(`UPDATE incident_alerts SET incident_id=?,occurrence_count=occurrence_count+1,last_event_id=?,last_occurred_at=?,available_at=MAX(available_at,?) WHERE id=? AND status='pending'`).run(input.incidentId,input.eventId,input.occurredAt,input.availableAt,pending.id);
+      this.db.prepare(`UPDATE incident_alerts SET incident_id=?,occurrence_count=occurrence_count+1,last_event_id=?,last_occurred_at=MAX(last_occurred_at,?),available_at=MAX(available_at,?) WHERE id=? AND status='pending'`).run(input.incidentId,input.eventId,input.occurredAt,input.availableAt,pending.id);
       return alertRecord(this.db.prepare('SELECT * FROM incident_alerts WHERE id=?').get(pending.id) as AlertRow);
     }
     const previous=this.db.prepare(`SELECT read_at FROM incident_alerts WHERE owner_id=? AND source=? AND signal=? AND status='read' ORDER BY read_at DESC,created_at DESC LIMIT 1`).get(input.ownerId,input.source,input.signal) as {read_at:number|null}|undefined;
@@ -470,7 +470,7 @@ export class SqliteIncidentStore implements IncidentStore {
   }
 
   async getAlertPreferences(ownerId:string):Promise<IncidentAlertPreferences|null>{
-    const row=this.db.prepare('SELECT * FROM incident_alert_preferences WHERE owner_id=?').get(ownerId) as AlertPreferencesRow|undefined;
+    const row=this.db.prepare('SELECT * FROM incident_alert_preferences WHERE owner_id=?').get(ownerId) as unknown as AlertPreferencesRow|undefined;
     return row?alertPreferencesRecord(row):null;
   }
   async saveAlertPreferences(preferences:IncidentAlertPreferences):Promise<IncidentAlertPreferences>{

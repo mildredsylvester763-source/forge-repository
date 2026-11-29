@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { AppError } from '../../kernel/errors.ts';
 import type { Clock } from '../../kernel/clock.ts';
 import type { AutomaticIncidentResult, IncidentStore } from './store.ts';
+import { defaultIncidentAlertPreferences, parseIncidentAlertPreferences, quietHoursEndAt, type IncidentAlertCreateInput, type IncidentAlertInbox, type IncidentAlertPreferences, type IncidentAlertRecord } from './alert-controls.ts';
 import { calculateIncidentBlastRadius, estimateIncidentCustomerImpact, parseIncidentBlastRadiusInput, type IncidentBlastRadiusResult, type IncidentCustomerImpactEstimate } from './blast-radius.ts';
 import type { CompleteRunbookStepInput, CreateIncidentActionItemInput, CreateRunbookInput, CreateRunbookFromLearningLoopInput, DeclareAutomaticIncidentInput, DeclareManualIncidentInput, IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentAutoTrigger, IncidentEventRecord, IncidentLearningAlertCandidate, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentLearningTestCandidate, IncidentLifecycleMutationResult, IncidentMobileAction, IncidentMobileActionResult, IncidentMobileInbox, IncidentAnalyticsResult, IncidentMetric, IncidentPostmortemDraft, IncidentDrillMode, IncidentDrillRecord, CreateIncidentDrillInput, IncidentRecord, SimilarPastIncidentMatch, SimilarPastIncidentSearchResult, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookRecord, RunbookStepDefinition } from './types.ts';
 
@@ -120,7 +121,14 @@ export class IncidentService {
       payload: { source, signal, eventId, dedupeKey, title, description },
       occurredAt: now, createdAt: now,
     };
-    return this.store.declareAutomatic(incident, event);
+    const preferences = await this.getAlertPreferences(ownerId);
+    const alertInput: IncidentAlertCreateInput = {
+      id: randomUUID(), ownerId, incidentId: incident.id, source, signal, eventId,
+      occurredAt: now,
+      availableAt: quietHoursEndAt(now, preferences.quietHours),
+      repeatIntervalMs: preferences.minimumRepeatIntervalMinutes * 60_000,
+    };
+    return this.store.declareAutomatic(incident, event, alertInput);
   }
 
   async transition(ownerId: string, incidentId: string, status: 'acknowledged' | 'resolved'): Promise<IncidentLifecycleMutationResult> {
@@ -190,6 +198,38 @@ export class IncidentService {
       changed: result.changed,
       availableActions: mobileActionsFor(result.incident.status),
     };
+  }
+
+  async getAlertPreferences(ownerId: string): Promise<IncidentAlertPreferences> {
+    return (await this.store.getAlertPreferences(ownerId)) ?? defaultIncidentAlertPreferences(ownerId);
+  }
+
+  async updateAlertPreferences(ownerId: string, input: unknown): Promise<IncidentAlertPreferences> {
+    return this.store.saveAlertPreferences(parseIncidentAlertPreferences(ownerId, input, this.clock()));
+  }
+
+  async listAlerts(ownerId: string): Promise<IncidentAlertInbox> {
+    const now = this.clock();
+    const rows = await this.store.listAlertsByOwner(ownerId, 101);
+    return {
+      generatedAt: now,
+      limit: 100,
+      truncated: rows.length > 100,
+      alerts: rows.slice(0, 100).map((alert) => ({
+        ...alert,
+        deliveryState: alert.status === 'read' ? 'read' : alert.availableAt <= now ? 'available' : 'deferred',
+      })),
+    };
+  }
+
+  async markAlertRead(ownerId: string, alertId: string): Promise<{ alert: IncidentAlertRecord; changed: boolean }> {
+    const now = this.clock();
+    const result = await this.store.markAlertRead(ownerId, validIdentifier(alertId, 'alertId'), now);
+    if (!result) throw new AppError(404, 'incident_alert_not_found', 'Alert not found.');
+    if (!result.changed && result.alert.status === 'pending' && result.alert.availableAt > now) {
+      throw new AppError(409, 'incident_alert_deferred', 'This alert is deferred until its quiet-hours or repeat interval ends.');
+    }
+    return result;
   }
 
   async searchSimilarPastIncidents(ownerId: string, incidentId: string): Promise<SimilarPastIncidentSearchResult> {

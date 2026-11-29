@@ -385,3 +385,46 @@ it('persists incident tabletop and game-day drill definitions, executions and au
     await testPool.cleanup();
   }
 });
+
+
+it('coalesces concurrent incident alerts and enforces quiet-hours/cooldown state in PostgreSQL', async (t) => {
+  const testPool = await makeTestPool();
+  try {
+    if (!testPool.real) { t.skip('requires the CI PostgreSQL service'); return; }
+    let now = Date.UTC(2026, 10, 29, 23, 30);
+    const ownerId = randomUUID();
+    await testPool.pool.query(
+      'INSERT INTO users (id,email,display_name,password_hash,status,created_at,updated_at,password_changed_at,password_compromised_at,version) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+      [ownerId, 'incident-alert-pg-' + ownerId + '@forge.test', 'Postgres Alert Owner', 'test-hash', 'active', now, now, now, null, 1],
+    );
+    const store = new PostgresIncidentStore(testPool.pool);
+    const service = new IncidentService(store, () => now, [{ source: 'monitor', signal: 'service_unavailable' }]);
+    await service.updateAlertPreferences(ownerId, {
+      quietHours: { timezone: 'UTC', startTime: '22:00', endTime: '07:00', daysOfWeek: [0,1,2,3,4,5,6] },
+      minimumRepeatIntervalMinutes: 30,
+    });
+    const [first, second] = await Promise.all([
+      service.declareAutomatically(ownerId, { source: 'monitor', signal: 'service_unavailable', eventId: 'pg-alert-1', dedupeKey: 'api', title: 'API unavailable' }),
+      service.declareAutomatically(ownerId, { source: 'monitor', signal: 'service_unavailable', eventId: 'pg-alert-2', dedupeKey: 'api', title: 'API still unavailable' }),
+    ]);
+    assert.equal(first.duplicate, false);
+    assert.equal(second.duplicate, false);
+    const alerts = await store.listAlertsByOwner(ownerId, 10);
+    assert.equal(alerts.length, 1);
+    assert.equal(alerts[0]?.occurrenceCount, 2);
+    assert.equal(alerts[0]?.availableAt, Date.UTC(2026, 10, 30, 7, 0));
+    now = alerts[0]!.availableAt;
+    const read = await service.markAlertRead(ownerId, alerts[0]!.id);
+    assert.equal(read.changed, true);
+    now += 60_000;
+    const next = await service.declareAutomatically(ownerId, {
+      source: 'monitor', signal: 'service_unavailable', eventId: 'pg-alert-3', dedupeKey: 'api', title: 'API remains unavailable',
+    });
+    assert.ok(next.alert);
+    assert.equal(next.alert.availableAt, now - 60_000 + 30 * 60_000);
+    assert.equal((await store.listAlertsByOwner(randomUUID(), 10)).length, 0);
+  } finally {
+    await testPool.pool.end();
+    await testPool.cleanup();
+  }
+});

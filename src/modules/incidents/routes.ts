@@ -20,6 +20,23 @@ export function incidentRoutes(service: IncidentService, identity: IdentityServi
         return { status: 201, body: { incident: await service.declareManual(ownerId, body) } };
       },
     },
+    '/v1/incidents/alert-controls': {
+      GET: async (ctx): Promise<HttpResult> => ({ status: 200, body: await service.getAlertPreferences(await requireUser(ctx)) }),
+      POST: async (ctx): Promise<HttpResult> => {
+        const ownerId = await requireUser(ctx);
+        return { status: 200, body: await service.updateAlertPreferences(ownerId, await ctx.json()) };
+      },
+    },
+    '/v1/incidents/alerts': {
+      GET: async (ctx): Promise<HttpResult> => ({ status: 200, body: await service.listAlerts(await requireUser(ctx)) }),
+    },
+    '/v1/incidents/alerts/read': {
+      POST: async (ctx): Promise<HttpResult> => {
+        const ownerId = await requireUser(ctx);
+        const body = parseFields(await ctx.json(), { alertId: { max: 128 } });
+        return { status: 200, body: await service.markAlertRead(ownerId, body.alertId) };
+      },
+    },
     '/v1/incidents/mobile': {
       GET: async (ctx): Promise<HttpResult> => ({
         status: 200,

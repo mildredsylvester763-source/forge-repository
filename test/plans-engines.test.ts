@@ -167,8 +167,8 @@ describe('plans engine (PLAN GATE LAW)', () => {
     assert.equal(isPlanId(42), false);
   });
 
-  it('pins every wired route to a catalog feature (332 routes)', () => {
-    assert.equal(Object.keys(ROUTE_GATES).length, 332);
+  it('pins every wired route to a catalog feature (335 routes)', () => {
+    assert.equal(Object.keys(ROUTE_GATES).length, 335);
     assert.equal(ROUTE_GATES['/v1/incidents/drills'], 'OB-064');
     assert.equal(ROUTE_GATES['/v1/incidents/drills/get'], 'OB-064');
     assert.equal(ROUTE_GATES['/v1/incidents/drills/start'], 'OB-064');
@@ -179,6 +179,10 @@ describe('plans engine (PLAN GATE LAW)', () => {
     assert.equal(ROUTE_GATES['/v1/incidents/acknowledge'], 'OB-067');
     assert.equal(ROUTE_GATES['/v1/incidents/resolve'], 'OB-067');
     assert.equal(gateForRoute('/v1/incidents/acknowledge')?.gate, 'plus');
+    assert.equal(ROUTE_GATES['/v1/incidents/alert-controls'], 'OB-068');
+    assert.equal(ROUTE_GATES['/v1/incidents/alerts'], 'OB-068');
+    assert.equal(ROUTE_GATES['/v1/incidents/alerts/read'], 'OB-068');
+    assert.equal(gateForRoute('/v1/incidents/alert-controls')?.gate, 'plus');
     assert.equal(ROUTE_GATES['/v1/incidents/mobile'], 'OB-067');
     assert.equal(ROUTE_GATES['/v1/incidents/mobile/action'], 'OB-067');
     assert.equal(gateForRoute('/v1/incidents/mobile')?.gate, 'plus');
