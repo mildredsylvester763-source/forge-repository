@@ -71,6 +71,21 @@ export class InMemoryIncidentStore implements IncidentStore {
     return incident?.ownerId === ownerId ? copy(incident) : null;
   }
 
+  async enableSecurityMode(event: IncidentEventRecord): Promise<boolean> {
+    if (event.eventType !== 'incident.security_mode.enabled' || event.actorKind !== 'user' ||
+      event.actorId !== event.ownerId || event.source !== null || event.externalEventId !== null) {
+      throw new Error('incident_security_mode_event_invalid');
+    }
+    const incident = this.incidents.get(event.incidentId);
+    if (!incident || incident.ownerId !== event.ownerId) return false;
+    if ([...this.events.values()].some((item) =>
+      item.ownerId === event.ownerId && item.incidentId === event.incidentId &&
+      item.eventType === 'incident.security_mode.enabled')) return false;
+    if (this.events.has(event.id)) return false;
+    this.events.set(event.id, copy(event));
+    return true;
+  }
+
   async transition(ownerId: string, incidentId: string, status: IncidentStatus, event: IncidentEventRecord): Promise<IncidentLifecycleMutationResult | null> {
     const current=this.incidents.get(incidentId); if(!current||current.ownerId!==ownerId)return null;
     if(current.status===status)return {incident:copy(current),changed:false};

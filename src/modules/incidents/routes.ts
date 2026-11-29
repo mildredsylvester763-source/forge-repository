@@ -37,6 +37,20 @@ export function incidentRoutes(service: IncidentService, identity: IdentityServi
         return { status: 200, body: await service.markAlertRead(ownerId, body.alertId) };
       },
     },
+    '/v1/incidents/security-mode/enable': {
+      POST: async (ctx): Promise<HttpResult> => {
+        const ownerId = await requireUser(ctx);
+        const body = parseFields(await ctx.json(), { incidentId: { max: 128 } });
+        return { status: 200, body: await service.enableSecurityMode(ownerId, body.incidentId) };
+      },
+    },
+    '/v1/incidents/security-mode/get': {
+      POST: async (ctx): Promise<HttpResult> => {
+        const ownerId = await requireUser(ctx);
+        const body = parseFields(await ctx.json(), { incidentId: { max: 128 } });
+        return { status: 200, body: await service.getSecurityMode(ownerId, body.incidentId) };
+      },
+    },
     '/v1/incidents/mobile': {
       GET: async (ctx): Promise<HttpResult> => ({
         status: 200,

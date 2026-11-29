@@ -317,3 +317,24 @@ export interface CompleteRunbookStepInput {
   readonly confirmed: unknown;
   readonly evidenceNote?: unknown;
 }
+
+
+/** Point-in-time evidence sealed when an Enterprise security incident is activated. */
+export interface IncidentSecurityEvidenceSnapshot {
+  readonly schemaVersion: 1;
+  readonly incident: IncidentRecord;
+  readonly events: readonly IncidentEventRecord[];
+}
+
+export interface IncidentSecurityModeView {
+  readonly incidentId: string;
+  readonly enabled: boolean;
+  /** Existing incidents are account-owner scoped; this mode does not grant collaborator access. */
+  readonly visibility: 'owner_only';
+  readonly enabledAt: number | null;
+  readonly enabledBy: string | null;
+  readonly evidenceEventCount: number;
+  readonly evidenceSha256: string | null;
+  readonly evidenceSnapshot: IncidentSecurityEvidenceSnapshot | null;
+  readonly integrity: 'not_enabled' | 'verified' | 'invalid';
+}

@@ -223,5 +223,17 @@ export const incidentMigrations: readonly Migration[] = [{
     CREATE UNIQUE INDEX incident_alerts_pending_signal_idx ON incident_alerts(owner_id,source,signal) WHERE status='pending';
     CREATE INDEX incident_alerts_owner_status_idx ON incident_alerts(owner_id,status,available_at,created_at DESC);
     CREATE INDEX incident_alerts_owner_signal_created_idx ON incident_alerts(owner_id,source,signal,created_at DESC);
-  `}
+  `},
+  {
+    version: 8,
+    name: 'security_incident_mode_sealed_evidence',
+    sql: `
+      CREATE UNIQUE INDEX incident_security_mode_once_idx
+        ON incident_events(owner_id, incident_id)
+        WHERE event_type = 'incident.security_mode.enabled';
+      CREATE TRIGGER incident_security_mode_event_block_delete BEFORE DELETE ON incident_events
+        WHEN OLD.event_type = 'incident.security_mode.enabled'
+        BEGIN SELECT RAISE(ABORT, 'security incident evidence is preserved'); END;
+    `
+  }
 ];

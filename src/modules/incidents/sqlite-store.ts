@@ -188,6 +188,24 @@ export class SqliteIncidentStore implements IncidentStore {
     return row ? incidentRecord(row) : null;
   }
 
+  async enableSecurityMode(event: IncidentEventRecord): Promise<boolean> {
+    if (event.eventType !== 'incident.security_mode.enabled' || event.actorKind !== 'user' ||
+      event.actorId !== event.ownerId || event.source !== null || event.externalEventId !== null) {
+      throw new Error('incident_security_mode_event_invalid');
+    }
+    return transaction(this.db, () => {
+      const incident = this.db.prepare('SELECT id FROM incidents WHERE owner_id = ? AND id = ?')
+        .get(event.ownerId, event.incidentId);
+      if (!incident) return false;
+      const active = this.db.prepare(`SELECT id FROM incident_events
+        WHERE owner_id = ? AND incident_id = ? AND event_type = 'incident.security_mode.enabled' LIMIT 1`)
+        .get(event.ownerId, event.incidentId);
+      if (active) return false;
+      this.insertEvent(event);
+      return true;
+    });
+  }
+
   async transition(ownerId: string, incidentId: string, status: IncidentStatus, event: IncidentEventRecord): Promise<IncidentLifecycleMutationResult | null> {
     return transaction(this.db,()=>{
       const row=this.db.prepare('SELECT * FROM incidents WHERE owner_id = ? AND id = ?').get(ownerId,incidentId) as IncidentRow|undefined;

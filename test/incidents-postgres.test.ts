@@ -428,3 +428,39 @@ it('coalesces concurrent incident alerts and enforces quiet-hours/cooldown state
     await testPool.cleanup();
   }
 });
+
+
+it('seals security incident evidence once under concurrent PostgreSQL requests', async (t) => {
+  const testPool = await makeTestPool();
+  try {
+    if (!testPool.real) { t.skip('requires the CI PostgreSQL service'); return; }
+    const now = Date.UTC(2026, 10, 29, 12, 0);
+    const ownerId = randomUUID();
+    await testPool.pool.query(
+      'INSERT INTO users (id,email,display_name,password_hash,status,created_at,updated_at,password_changed_at,password_compromised_at,version) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+      [ownerId, 'incident-security-pg-' + ownerId + '@forge.test', 'Incident Security PG', 'test-hash', 'active', now, now, now, null, 1],
+    );
+    const store = new PostgresIncidentStore(testPool.pool);
+    const service = new IncidentService(store, () => now);
+    const incident = await service.declareManual(ownerId, {
+      title: 'PostgreSQL security evidence test',
+      description: 'Evidence is captured once and the sealed digest remains stable.',
+    });
+    const [first, second] = await Promise.all([
+      service.enableSecurityMode(ownerId, incident.id),
+      service.enableSecurityMode(ownerId, incident.id),
+    ]);
+    assert.equal(first.enabled, true);
+    assert.equal(second.enabled, true);
+    assert.equal(first.integrity, 'verified');
+    assert.equal(second.integrity, 'verified');
+    assert.equal(first.evidenceSha256, second.evidenceSha256);
+    assert.equal(first.evidenceEventCount, 1);
+    const events = await store.listEvents(ownerId, incident.id, 20);
+    assert.equal(events.filter((event) => event.eventType === 'incident.security_mode.enabled').length, 1);
+    assert.equal((await service.getSecurityMode(ownerId, incident.id)).integrity, 'verified');
+  } finally {
+    await testPool.pool.end();
+    await testPool.cleanup();
+  }
+});

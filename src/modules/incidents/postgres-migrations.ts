@@ -211,5 +211,24 @@ export const pgIncidentMigrations: readonly Migration[] = [{
     CREATE UNIQUE INDEX incident_alerts_pending_signal_idx ON incident_alerts(owner_id,source,signal) WHERE status='pending';
     CREATE INDEX incident_alerts_owner_status_idx ON incident_alerts(owner_id,status,available_at,created_at DESC);
     CREATE INDEX incident_alerts_owner_signal_created_idx ON incident_alerts(owner_id,source,signal,created_at DESC);
-  `}
+  `},
+  {
+    version: 8,
+    name: 'security_incident_mode_sealed_evidence',
+    sql: `
+      CREATE UNIQUE INDEX incident_security_mode_once_idx
+        ON incident_events(owner_id, incident_id)
+        WHERE event_type = 'incident.security_mode.enabled';
+      CREATE FUNCTION incident_security_mode_event_block_delete() RETURNS trigger LANGUAGE plpgsql AS $
+      BEGIN
+        IF OLD.event_type = 'incident.security_mode.enabled' THEN
+          RAISE EXCEPTION 'security incident evidence is preserved';
+        END IF;
+        RETURN OLD;
+      END;
+      $;
+      CREATE TRIGGER incident_security_mode_event_no_delete BEFORE DELETE ON incident_events
+        FOR EACH ROW EXECUTE FUNCTION incident_security_mode_event_block_delete();
+    `
+  }
 ];

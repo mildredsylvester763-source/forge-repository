@@ -18,6 +18,7 @@ export interface IncidentStore {
   listAlertsByOwner(ownerId: string, take: number): Promise<IncidentAlertRecord[]>;
   markAlertRead(ownerId: string, alertId: string, readAt: number): Promise<IncidentAlertMutationResult | null>;
   get(ownerId: string, incidentId: string): Promise<IncidentRecord | null>;
+  enableSecurityMode(event: IncidentEventRecord): Promise<boolean>;
   transition(ownerId: string, incidentId: string, status: IncidentStatus, event: IncidentEventRecord): Promise<IncidentLifecycleMutationResult | null>;
   listByOwner(ownerId: string, take: number): Promise<IncidentRecord[]>;
   listBefore(ownerId: string, createdBeforeExclusive: number, take: number): Promise<IncidentRecord[]>;

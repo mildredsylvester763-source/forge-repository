@@ -4,7 +4,7 @@ import type { Clock } from '../../kernel/clock.ts';
 import type { AutomaticIncidentResult, IncidentStore } from './store.ts';
 import { defaultIncidentAlertPreferences, parseIncidentAlertPreferences, quietHoursEndAt, type IncidentAlertCreateInput, type IncidentAlertInbox, type IncidentAlertPreferences, type IncidentAlertRecord } from './alert-controls.ts';
 import { calculateIncidentBlastRadius, estimateIncidentCustomerImpact, parseIncidentBlastRadiusInput, type IncidentBlastRadiusResult, type IncidentCustomerImpactEstimate } from './blast-radius.ts';
-import type { CompleteRunbookStepInput, CreateIncidentActionItemInput, CreateRunbookInput, CreateRunbookFromLearningLoopInput, DeclareAutomaticIncidentInput, DeclareManualIncidentInput, IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentAutoTrigger, IncidentEventRecord, IncidentLearningAlertCandidate, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentLearningTestCandidate, IncidentLifecycleMutationResult, IncidentMobileAction, IncidentMobileActionResult, IncidentMobileInbox, IncidentAnalyticsResult, IncidentMetric, IncidentPostmortemDraft, IncidentDrillMode, IncidentDrillRecord, CreateIncidentDrillInput, IncidentRecord, SimilarPastIncidentMatch, SimilarPastIncidentSearchResult, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookRecord, RunbookStepDefinition } from './types.ts';
+import type { CompleteRunbookStepInput, CreateIncidentActionItemInput, CreateRunbookInput, CreateRunbookFromLearningLoopInput, DeclareAutomaticIncidentInput, DeclareManualIncidentInput, IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentAutoTrigger, IncidentEventRecord, IncidentLearningAlertCandidate, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentLearningTestCandidate, IncidentLifecycleMutationResult, IncidentMobileAction, IncidentMobileActionResult, IncidentMobileInbox, IncidentAnalyticsResult, IncidentMetric, IncidentPostmortemDraft, IncidentDrillMode, IncidentDrillRecord, CreateIncidentDrillInput, IncidentRecord, IncidentSecurityEvidenceSnapshot, IncidentSecurityModeView, SimilarPastIncidentMatch, SimilarPastIncidentSearchResult, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookRecord, RunbookStepDefinition } from './types.ts';
 
 export type IncidentServiceResult = AutomaticIncidentResult;
 
@@ -282,6 +282,103 @@ export class IncidentService {
     const incident = await this.store.get(ownerId, id);
     if (!incident) throw new AppError(404, 'incident_not_found', 'Incident not found.');
     return incident;
+  }
+
+  /**
+   * OB-069: turn on security mode and seal a point-in-time evidence package.
+   * The current incident model is owner-scoped; this does not create collaborator roles
+   * or grant access to anyone beyond the existing owner.
+   */
+  async enableSecurityMode(ownerId: string, incidentId: string): Promise<IncidentSecurityModeView> {
+    const incident = await this.get(ownerId, incidentId);
+    const existing = await this.getSecurityMode(ownerId, incident.id);
+    if (existing.enabled) return existing;
+
+    const evidenceEvents = await this.store.listEvents(ownerId, incident.id, 501);
+    if (evidenceEvents.length > 500) {
+      throw new AppError(409, 'incident_security_evidence_limit_exceeded',
+        'This incident exceeds the 500-event evidence snapshot limit. No partial security snapshot was created.');
+    }
+    const snapshot: IncidentSecurityEvidenceSnapshot = {
+      schemaVersion: 1,
+      incident,
+      events: evidenceEvents,
+    };
+    const evidenceSha256 = createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
+    const enabledAt = Math.max(this.clock(), incident.updatedAt);
+    const event: IncidentEventRecord = {
+      id: randomUUID(),
+      incidentId: incident.id,
+      ownerId,
+      eventType: 'incident.security_mode.enabled',
+      actorKind: 'user',
+      actorId: ownerId,
+      source: null,
+      externalEventId: null,
+      payload: {
+        schemaVersion: 1,
+        visibility: 'owner_only',
+        enabledAt,
+        enabledBy: ownerId,
+        evidenceEventCount: evidenceEvents.length,
+        evidenceEventIds: evidenceEvents.map((item) => item.id),
+        evidenceSha256,
+        evidenceSnapshot: snapshot,
+      },
+      occurredAt: enabledAt,
+      createdAt: enabledAt,
+    };
+    await this.store.enableSecurityMode(event);
+    return this.getSecurityMode(ownerId, incident.id);
+  }
+
+  /** Verify the digest before returning sealed evidence; corrupted snapshots fail closed. */
+  async getSecurityMode(ownerId: string, incidentId: string): Promise<IncidentSecurityModeView> {
+    const incident = await this.get(ownerId, incidentId);
+    const events = await this.store.listEvents(ownerId, incident.id, 501);
+    const activation = events.find((item) => item.eventType === 'incident.security_mode.enabled');
+    if (!activation) {
+      return {
+        incidentId: incident.id, enabled: false, visibility: 'owner_only',
+        enabledAt: null, enabledBy: null, evidenceEventCount: 0,
+        evidenceSha256: null, evidenceSnapshot: null, integrity: 'not_enabled',
+      };
+    }
+
+    const payload = activation.payload;
+    const raw = payload.evidenceSnapshot;
+    const snapshot = raw && typeof raw === 'object' && !Array.isArray(raw)
+      ? raw as IncidentSecurityEvidenceSnapshot
+      : null;
+    const eventIds = payload.evidenceEventIds;
+    const structurallyValid = snapshot !== null &&
+      snapshot.schemaVersion === 1 &&
+      snapshot.incident?.id === incident.id &&
+      snapshot.incident.ownerId === ownerId &&
+      Array.isArray(snapshot.events) &&
+      snapshot.events.length <= 500 &&
+      snapshot.events.every((item) => item && item.incidentId === incident.id && item.ownerId === ownerId) &&
+      Array.isArray(eventIds) &&
+      eventIds.length === snapshot.events.length &&
+      eventIds.every((id, index) => typeof id === 'string' && id === snapshot.events[index]?.id);
+    const digest = typeof payload.evidenceSha256 === 'string' && /^[0-9a-f]{64}$/.test(payload.evidenceSha256)
+      ? payload.evidenceSha256
+      : null;
+    const actual = structurallyValid && snapshot !== null
+      ? createHash('sha256').update(JSON.stringify(snapshot)).digest('hex')
+      : null;
+    const integrity = digest !== null && actual === digest ? 'verified' : 'invalid';
+    return {
+      incidentId: incident.id,
+      enabled: true,
+      visibility: 'owner_only',
+      enabledAt: typeof payload.enabledAt === 'number' ? payload.enabledAt : activation.occurredAt,
+      enabledBy: typeof payload.enabledBy === 'string' ? payload.enabledBy : activation.actorId,
+      evidenceEventCount: typeof payload.evidenceEventCount === 'number' ? payload.evidenceEventCount : -1,
+      evidenceSha256: digest,
+      evidenceSnapshot: integrity === 'verified' ? snapshot : null,
+      integrity,
+    };
   }
 
   async listEvents(ownerId: string, incidentId: string): Promise<IncidentEventRecord[]> {

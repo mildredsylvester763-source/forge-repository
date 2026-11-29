@@ -1296,3 +1296,68 @@ describe('incident drills and game days (OB-064)', () => {
     } finally { await h.close(); }
   });
 });
+
+
+describe('security incident mode (OB-069)', () => {
+  it('requires Enterprise and seals a verified owner-scoped evidence snapshot exactly once', async () => {
+    const h: Harness = await startHarness({ FORGE_DATABASE_PATH: ':memory:' });
+    try {
+      const owner = await signedIn(h, 'incident-security-owner@forge.test');
+      const other = await signedIn(h, 'incident-security-other@forge.test');
+      const free = await signedIn(h, 'incident-security-free@forge.test');
+      await h.app.plans.setPlan(owner.userId, 'enterprise');
+      await h.app.plans.setPlan(other.userId, 'enterprise');
+
+      const created = await h.post('/v1/incidents', {
+        title: 'Credential exposure investigation',
+        description: 'A potentially exposed deployment credential requires controlled review.',
+      }, { cookie: owner.cookie });
+      assert.equal(created.status, 201);
+      const incidentId = ((await created.json()) as { incident: { id: string } }).incident.id;
+
+      const unauthenticated = await h.post('/v1/incidents/security-mode/enable', { incidentId });
+      assert.equal(unauthenticated.status, 401);
+      const denied = await h.post('/v1/incidents/security-mode/enable', { incidentId }, { cookie: free.cookie });
+      assert.equal(denied.status, 402);
+      assert.equal(await errorCode(denied), 'plan_required');
+
+      const enabled = await h.post('/v1/incidents/security-mode/enable', { incidentId }, { cookie: owner.cookie });
+      assert.equal(enabled.status, 200, JSON.stringify(await enabled.clone().json()));
+      const mode = await enabled.json() as {
+        enabled: boolean; visibility: string; integrity: string; evidenceEventCount: number;
+        evidenceSha256: string;
+        evidenceSnapshot: { incident: { id: string; status: string }; events: Array<{ eventType: string; id: string }> } | null;
+      };
+      assert.equal(mode.enabled, true);
+      assert.equal(mode.visibility, 'owner_only');
+      assert.equal(mode.integrity, 'verified');
+      assert.equal(mode.evidenceEventCount, 1);
+      assert.match(mode.evidenceSha256, /^[0-9a-f]{64}$/);
+      assert.equal(mode.evidenceSnapshot?.incident.id, incidentId);
+      assert.equal(mode.evidenceSnapshot?.incident.status, 'open');
+      assert.equal(mode.evidenceSnapshot?.events[0]?.eventType, 'incident.declared');
+
+      const repeated = await h.post('/v1/incidents/security-mode/enable', { incidentId }, { cookie: owner.cookie });
+      assert.deepEqual(await repeated.json(), mode);
+      const read = await h.post('/v1/incidents/security-mode/get', { incidentId }, { cookie: owner.cookie });
+      assert.deepEqual(await read.json(), mode);
+
+      const foreign = await h.post('/v1/incidents/security-mode/get', { incidentId }, { cookie: other.cookie });
+      assert.equal(foreign.status, 404);
+      assert.equal(await errorCode(foreign), 'incident_not_found');
+
+      const transition = await h.app.incidents.transition(owner.userId, incidentId, 'acknowledged');
+      assert.equal(transition.changed, true);
+      const after = await h.post('/v1/incidents/security-mode/get', { incidentId }, { cookie: owner.cookie });
+      const afterMode = await after.json() as typeof mode;
+      assert.equal(afterMode.integrity, 'verified');
+      assert.equal(afterMode.evidenceEventCount, 1);
+      assert.equal(afterMode.evidenceSnapshot?.events.length, 1);
+      assert.equal(afterMode.evidenceSnapshot?.incident.status, 'open');
+      assert.equal((await h.app.incidents.listEvents(owner.userId, incidentId)).filter((event) =>
+        event.eventType === 'incident.security_mode.enabled').length, 1);
+    } finally {
+      await h.close();
+    }
+  });
+});

@@ -197,6 +197,26 @@ export class PostgresIncidentStore implements IncidentStore {
     return result.rows[0] ? incidentRecord(result.rows[0]) : null;
   }
 
+  async enableSecurityMode(event: IncidentEventRecord): Promise<boolean> {
+    if (event.eventType !== 'incident.security_mode.enabled' || event.actorKind !== 'user' ||
+      event.actorId !== event.ownerId || event.source !== null || event.externalEventId !== null) {
+      throw new Error('incident_security_mode_event_invalid');
+    }
+    return withTransaction(this.pool, async (conn) => {
+      const incident = await conn.query<{ id: string }>(
+        'SELECT id FROM incidents WHERE owner_id = $1 AND id = $2 FOR UPDATE',
+        [event.ownerId, event.incidentId],
+      );
+      if (!incident.rows[0]) return false;
+      const active = await conn.query<{ id: string }>(`SELECT id FROM incident_events
+        WHERE owner_id = $1 AND incident_id = $2 AND event_type = 'incident.security_mode.enabled' LIMIT 1`,
+        [event.ownerId, event.incidentId]);
+      if (active.rows[0]) return false;
+      await this.insertEvent(conn, event);
+      return true;
+    });
+  }
+
   async transition(ownerId: string, incidentId: string, status: IncidentStatus, event: IncidentEventRecord): Promise<IncidentLifecycleMutationResult | null> {
     return withTransaction(this.pool,async(conn)=>{
       const found=await conn.query<IncidentRow>('SELECT * FROM incidents WHERE owner_id = $1 AND id = $2 FOR UPDATE',[ownerId,incidentId]);
