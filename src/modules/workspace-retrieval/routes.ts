@@ -73,6 +73,15 @@ export function workspaceRetrievalRoutes(service: WorkspaceRetrievalService, ide
         return { status: 200, body: { items } };
       },
     },
+    '/v1/workspace-retrieval/code/search': {
+      POST: async (ctx): Promise<HttpResult> => {
+        const user = await requireUser(ctx);
+        const body = (await ctx.json()) as Record<string, unknown>;
+        rejectUnknownFields(body, ['query', 'limit']);
+        const result = await service.searchCode(user.id, body);
+        return { status: 200, body: result };
+      },
+    },
     '/v1/workspace-retrieval/workspace/search': {
       POST: async (ctx): Promise<HttpResult> => {
         const user = await requireUser(ctx);

@@ -5,6 +5,7 @@ import { LIBRARY_CATALOG, searchLibraryDocs as runLibrarySearch } from './engine
 import { RETRIEVAL_SOURCES, searchWorkspaceContent as runWorkspaceSearch } from './engine/workspace-retrieval.ts';
 import { HYBRID_LANES, hybridSearch as runHybridSearch } from './engine/hybrid-search.ts';
 import { rerank as runRerank } from './engine/result-rerank.ts';
+import { searchCodeLines as runCodeSearch } from './engine/code-search.ts';
 import { buildResearchReport as runBuildReport, planResearch as runPlanResearch, RESEARCH_STEPS } from './engine/research-mode.ts';
 import { WorkspaceRetrievalEvents, WORKSPACE_RETRIEVAL_EVENT_VERSION } from './events.ts';
 import type {
@@ -119,6 +120,18 @@ export class WorkspaceRetrievalService {
 
   async listContentItems(userId: string, limit: unknown): Promise<ContentItemRecord[]> {
     return this.store.listItemsByUser(userId, this.limitOf(limit));
+  }
+
+  /**
+   * CG-009 citation retrieval. The indexed items are caller-recorded code snapshots;
+   * no Git provider sync or generated answer is implied by this endpoint.
+   */
+  async searchCode(userId: string, body: unknown): Promise<unknown> {
+    const dto = (body ?? {}) as Record<string, unknown>;
+    const rows = await this.store.listItemsByUser(userId, 1_001);
+    const verdict = runCodeSearch({ items: rows, query: dto.query, limit: dto.limit });
+    if (!verdict.ok) throw refusal(verdict.reason);
+    return verdict;
   }
 
   async searchWorkspace(userId: string, body: unknown): Promise<unknown> {

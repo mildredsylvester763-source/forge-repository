@@ -147,6 +147,7 @@ export const ROUTE_GATES: Readonly<Record<string, string>> = {
   '/v1/workspace-retrieval/research/steps': 'AI-066',
   '/v1/workspace-retrieval/items': 'AI-063',
   '/v1/workspace-retrieval/items/list': 'AI-063',
+  '/v1/workspace-retrieval/code/search': 'CG-009',
   '/v1/workspace-retrieval/workspace/search': 'AI-063',
   '/v1/workspace-retrieval/hybrid/search': 'AI-064',
   '/v1/workspace-retrieval/rerank': 'AI-065',

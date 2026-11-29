@@ -469,3 +469,61 @@ describe('workspace retrieval routes (FORGE AI-062..066)', () => {
     }
   });
 });
+
+
+describe('CG-009 code search line citations', () => {
+  it('searches only the caller recorded code snapshots and returns exact line citations', async () => {
+    const h = await startHarness();
+    try {
+      const owner = await signedInUser(h, 'cg009-owner@forge.test');
+      const other = await signedInUser(h, 'cg009-other@forge.test');
+      const source = await recordItem(h, owner, {
+        source: 'code',
+        title: 'src/cache/store.ts',
+        body: [
+          'export class CacheStore {',
+          '  private entries = new Map<string, string>();',
+          '  getCacheKey(input: string): string {',
+          '    return input.trim().toLowerCase();',
+          '  }',
+          '}',
+        ].join('\n'),
+      });
+      await recordItem(h, owner, { source: 'docs', title: 'cache notes', body: 'cache key discussion outside source code' });
+      const foreign = await recordItem(h, other, {
+        source: 'code', title: 'secret/cache.ts', body: 'export const privateCacheKey = "other-account";',
+      });
+
+      const response = await h.post('/v1/workspace-retrieval/code/search', {
+        query: 'where is cache key handled', limit: 10,
+      }, { cookie: owner });
+      assert.equal(response.status, 200);
+      const result = await response.json() as {
+        method: string; answer: null; answerStatus: string;
+        coverage: { codeItemsSearched: number; hitsReturned: number };
+        hits: Array<{ itemId: string; file: string; lineStart: number; lineEnd: number;
+          citation: string; matchedTerms: string[]; excerpt: string }>;
+      };
+      assert.equal(result.method, 'line-token-search-v1');
+      assert.equal(result.answer, null);
+      assert.equal(result.answerStatus, 'q_and_a_engine_not_configured');
+      assert.equal(result.coverage.codeItemsSearched, 1);
+      assert.ok(result.hits.length > 0);
+      assert.ok(result.hits.every((hit) => hit.itemId === source.id));
+      assert.ok(result.hits.every((hit) => hit.citation === hit.itemId + '#L' + hit.lineStart));
+      assert.ok(result.hits.some((hit) => hit.lineStart === 3 && hit.excerpt.includes('getCacheKey')));
+      assert.ok(result.hits.every((hit) => hit.itemId !== foreign.id));
+
+      const unauthenticated = await h.post('/v1/workspace-retrieval/code/search', { query: 'cache' });
+      assert.equal(unauthenticated.status, 401);
+      const invalid = await h.post('/v1/workspace-retrieval/code/search', { query: 'cache', unknown: true }, { cookie: owner });
+      assert.equal(invalid.status, 400);
+      assert.equal(await errorCode(invalid), 'invalid_request');
+      const empty = await h.post('/v1/workspace-retrieval/code/search', { query: '   ' }, { cookie: owner });
+      assert.equal(empty.status, 400);
+      assert.equal(await errorCode(empty), 'code-search-query-missing');
+    } finally {
+      await h.close();
+    }
+  });
+});
