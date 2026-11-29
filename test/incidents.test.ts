@@ -1082,7 +1082,7 @@ describe('incident lifecycle and analytics (OB-065)', () => {
       const body = await report.json() as { incidentCount:number; acknowledgedCount:number; resolvedCount:number; averageTimeToAcknowledgeMs:number; averageTimeToResolveMs:number; incidents:Array<{incidentId:string;timeToDetectMs:number|null;timeToAcknowledgeMs:number|null;timeToResolveMs:number|null;recurrenceCount:number}> };
       assert.equal(body.incidentCount,1); assert.equal(body.acknowledgedCount,1); assert.equal(body.resolvedCount,1);
       assert.equal(body.averageTimeToAcknowledgeMs,2500); assert.equal(body.averageTimeToResolveMs,6000);
-      assert.equal(body.incidents[0]?.incidentId,incidentId); assert.equal(body.incidents[0]?.timeToDetectMs,null);
+      assert.equal(body.incidents[0]?.incidentId,incidentId); assert.equal(body.incidents[0]?.detectedAt,null); assert.equal(body.incidents[0]?.detectionSource,null); assert.equal(body.incidents[0]?.timeToDetectMs,null);
       assert.equal(body.incidents[0]?.timeToAcknowledgeMs,2500); assert.equal(body.incidents[0]?.timeToResolveMs,6000);
       assert.equal(body.incidents[0]?.recurrenceCount,1);
     } finally { await h.close(); }
