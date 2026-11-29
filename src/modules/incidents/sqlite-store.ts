@@ -563,7 +563,7 @@ export class SqliteIncidentStore implements IncidentStore {
       if(!row)return null;
       const current=publicPostmortemRecord(row);
       if(current.revokedAt!==null)return current;
-      const revokedAt=Math.max(requestedAt,current.publishedAt);
+      const revokedAt=Math.max(requestedAt,current.publishedAt + 1);
       const result=this.db.prepare('UPDATE incident_public_postmortems SET revoked_at=? WHERE owner_id=? AND id=? AND revoked_at IS NULL')
         .run(revokedAt,ownerId,publicationId);
       if(result.changes!==1)return null;

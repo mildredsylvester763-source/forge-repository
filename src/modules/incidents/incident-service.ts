@@ -440,7 +440,7 @@ export class IncidentService {
     const summary = cleanText(input.summary, 'summary', 5, 2000);
     const rootCause = cleanText(input.rootCause, 'rootCause', 5, 5000);
     const impact = cleanText(input.impact, 'impact', 5, 5000);
-    const publishedAt = this.clock();
+    const publishedAt = Math.max(this.clock(), incident.updatedAt + 1);
     const publicToken = randomBytes(32).toString('base64url');
     const tokenHash = createHash('sha256').update(publicToken).digest('hex');
     const record: IncidentPublicPostmortemRecord = {

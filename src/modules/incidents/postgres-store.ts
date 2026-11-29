@@ -550,7 +550,7 @@ export class PostgresIncidentStore implements IncidentStore {
       if(!found.rows[0])return null;
       const current=publicPostmortemRecord(found.rows[0]);
       if(current.revokedAt!==null)return current;
-      const revokedAt=Math.max(requestedAt,current.publishedAt);
+      const revokedAt=Math.max(requestedAt,current.publishedAt + 1);
       const updated=await conn.query<PublicPostmortemRow>('UPDATE incident_public_postmortems SET revoked_at=$1 WHERE owner_id=$2 AND id=$3 AND revoked_at IS NULL RETURNING *',[revokedAt,ownerId,publicationId]);
       if(!updated.rows[0])return null;
       await this.insertEvent(conn,{id:eventId,incidentId:current.incidentId,ownerId,eventType:'incident.postmortem.revoked',actorKind:'user',actorId:ownerId,source:null,externalEventId:null,payload:{publicationId},occurredAt:revokedAt,createdAt:revokedAt});

@@ -346,7 +346,7 @@ export class InMemoryIncidentStore implements IncidentStore {
     const current = this.publicPostmortems.get(publicationId);
     if (!current || current.ownerId !== ownerId) return null;
     if (current.revokedAt !== null) return copy(current);
-    const revokedAt = Math.max(requestedAt, current.publishedAt);
+    const revokedAt = Math.max(requestedAt, current.publishedAt + 1);
     const updated = { ...current, revokedAt };
     const event: IncidentEventRecord = {
       id: eventId, incidentId: current.incidentId, ownerId, eventType: 'incident.postmortem.revoked',
