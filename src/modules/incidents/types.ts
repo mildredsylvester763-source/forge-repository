@@ -17,6 +17,34 @@ export interface IncidentRecord {
 }
 
 export interface IncidentLifecycleMutationResult { readonly incident: IncidentRecord; readonly changed: boolean; }
+
+export type IncidentMobileAction = 'acknowledge' | 'resolve';
+
+export interface IncidentMobileCard {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string;
+  readonly origin: IncidentOrigin;
+  readonly status: IncidentStatus;
+  readonly source: string | null;
+  readonly createdAt: number;
+  readonly updatedAt: number;
+  readonly availableActions: readonly IncidentMobileAction[];
+}
+
+export interface IncidentMobileInbox {
+  readonly generatedAt: number;
+  readonly limit: number;
+  readonly truncated: boolean;
+  readonly incidents: readonly IncidentMobileCard[];
+}
+
+export interface IncidentMobileActionResult {
+  readonly action: IncidentMobileAction;
+  readonly incident: IncidentRecord;
+  readonly changed: boolean;
+  readonly availableActions: readonly IncidentMobileAction[];
+}
 export interface IncidentMetric { readonly incidentId:string; readonly title:string; readonly status:IncidentStatus; readonly createdAt:number; readonly acknowledgedAt:number|null; readonly resolvedAt:number|null; readonly timeToDetectMs:null; readonly timeToDetectUnavailableReason:'source_outage_start_time_not_recorded'; readonly timeToAcknowledgeMs:number|null; readonly timeToResolveMs:number|null; readonly recurrenceCount:number; }
 export interface IncidentAnalyticsResult { readonly generatedAt:number; readonly coverage:{readonly incidentLimit:number;readonly incidentsTruncated:boolean;readonly eventLimit:number;readonly eventsTruncated:boolean}; readonly incidentCount:number; readonly acknowledgedCount:number; readonly resolvedCount:number; readonly recurrentIncidentCount:number; readonly averageTimeToAcknowledgeMs:number|null; readonly averageTimeToResolveMs:number|null; readonly incidents:readonly IncidentMetric[]; }
 export interface SimilarPastIncidentMatch {

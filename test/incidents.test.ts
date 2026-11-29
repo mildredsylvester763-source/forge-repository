@@ -1098,6 +1098,141 @@ describe('incident lifecycle and analytics (OB-065)', () => {
 });
 
 
+describe('mobile incident response (OB-067)', () => {
+  it('serves an owner-scoped mobile inbox and retry-safe Plus one-tap actions', async () => {
+    const h: Harness = await startHarness();
+    try {
+      const owner = await signedIn(h, 'incident-mobile-owner@forge.test');
+      const other = await signedIn(h, 'incident-mobile-other@forge.test');
+      const free = await signedIn(h, 'incident-mobile-free@forge.test');
+      await h.app.plans.setPlan(owner.userId, 'plus');
+      await h.app.plans.setPlan(other.userId, 'plus');
+
+      const created = await h.post('/v1/incidents', { title: 'Mobile response incident' }, { cookie: owner.cookie });
+      assert.equal(created.status, 201);
+      const incidentId = ((await created.json()) as { incident: { id: string } }).incident.id;
+      const otherCreated = await h.post('/v1/incidents', { title: 'Other owner incident' }, { cookie: other.cookie });
+      assert.equal(otherCreated.status, 201);
+      const otherIncidentId = ((await otherCreated.json()) as { incident: { id: string } }).incident.id;
+
+      assert.equal((await h.get('/v1/incidents/mobile')).status, 401);
+      const freeInbox = await h.get('/v1/incidents/mobile', { cookie: free.cookie });
+      assert.equal(freeInbox.status, 402);
+      assert.equal(await errorCode(freeInbox), 'plan_required');
+      const freeAction = await h.post('/v1/incidents/mobile/action', {
+        incidentId, action: 'acknowledge',
+      }, { cookie: free.cookie });
+      assert.equal(freeAction.status, 402);
+
+      const inbox = await h.get('/v1/incidents/mobile', { cookie: owner.cookie });
+      assert.equal(inbox.status, 200);
+      const mobile = await inbox.json() as {
+        generatedAt: number; limit: number; truncated: boolean;
+        incidents: Array<{ id: string; status: string; availableActions: string[] }>;
+      };
+      assert.equal(mobile.limit, 50);
+      assert.equal(mobile.truncated, false);
+      assert.deepEqual(mobile.incidents.map((item) => item.id), [incidentId]);
+      assert.equal(mobile.incidents[0]?.status, 'open');
+      assert.deepEqual(mobile.incidents[0]?.availableActions, ['acknowledge', 'resolve']);
+
+      const foreign = await h.post('/v1/incidents/mobile/action', {
+        incidentId, action: 'acknowledge',
+      }, { cookie: other.cookie });
+      assert.equal(foreign.status, 404);
+      assert.equal(await errorCode(foreign), 'incident_not_found');
+
+      const acknowledged = await h.post('/v1/incidents/mobile/action', {
+        incidentId, action: 'acknowledge',
+      }, { cookie: owner.cookie });
+      assert.equal(acknowledged.status, 200);
+      const ackResult = await acknowledged.json() as {
+        changed: boolean; incident: { status: string }; availableActions: string[];
+      };
+      assert.equal(ackResult.changed, true);
+      assert.equal(ackResult.incident.status, 'acknowledged');
+      assert.deepEqual(ackResult.availableActions, ['resolve']);
+
+      const retriedAcknowledgement = await h.post('/v1/incidents/mobile/action', {
+        incidentId, action: 'acknowledge',
+      }, { cookie: owner.cookie });
+      assert.equal(((await retriedAcknowledgement.json()) as { changed: boolean }).changed, false);
+
+      const resolved = await h.post('/v1/incidents/mobile/action', {
+        incidentId, action: 'resolve',
+      }, { cookie: owner.cookie });
+      assert.equal(resolved.status, 200);
+      const resolveResult = await resolved.json() as {
+        changed: boolean; incident: { status: string }; availableActions: string[];
+      };
+      assert.equal(resolveResult.changed, true);
+      assert.equal(resolveResult.incident.status, 'resolved');
+      assert.deepEqual(resolveResult.availableActions, []);
+
+      const retriedResolution = await h.post('/v1/incidents/mobile/action', {
+        incidentId, action: 'resolve',
+      }, { cookie: owner.cookie });
+      assert.equal(((await retriedResolution.json()) as { changed: boolean }).changed, false);
+
+      const invalid = await h.post('/v1/incidents/mobile/action', {
+        incidentId, action: 'escalate',
+      }, { cookie: owner.cookie });
+      assert.equal(invalid.status, 400);
+      assert.equal(await errorCode(invalid), 'incident_mobile_action_invalid');
+
+      const emptyInbox = await h.get('/v1/incidents/mobile', { cookie: owner.cookie });
+      assert.deepEqual(((await emptyInbox.json()) as { incidents: unknown[] }).incidents, []);
+      const otherInbox = await h.get('/v1/incidents/mobile', { cookie: other.cookie });
+      assert.deepEqual(((await otherInbox.json()) as { incidents: Array<{ id: string }> }).incidents.map((item) => item.id), [otherIncidentId]);
+      assert.deepEqual((await h.app.incidents.listEvents(owner.userId, incidentId)).map((event) => event.eventType), [
+        'incident.declared', 'incident.acknowledged', 'incident.resolved',
+      ]);
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('caps the mobile inbox at 50 active incidents and reports truncation', async () => {
+    const h: Harness = await startHarness();
+    try {
+      const owner = await signedIn(h, 'incident-mobile-cap@forge.test');
+      for (let index = 0; index < 51; index += 1) {
+        await h.app.incidents.declareManual(owner.userId, { title: 'Mobile backlog incident ' + index });
+      }
+      const inbox = await h.app.incidents.mobileInbox(owner.userId);
+      assert.equal(inbox.limit, 50);
+      assert.equal(inbox.incidents.length, 50);
+      assert.equal(inbox.truncated, true);
+      assert.ok(inbox.incidents.every((incident) => incident.availableActions.length === 2));
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('persists one-tap response state and its audit events in SQLite', async () => {
+    const h: Harness = await startHarness({ FORGE_DATABASE_PATH: ':memory:' });
+    try {
+      const owner = await signedIn(h, 'incident-mobile-sqlite@forge.test');
+      await h.app.plans.setPlan(owner.userId, 'plus');
+      const created = await h.post('/v1/incidents', { title: 'SQLite mobile incident' }, { cookie: owner.cookie });
+      const incidentId = ((await created.json()) as { incident: { id: string } }).incident.id;
+      const action = await h.post('/v1/incidents/mobile/action', {
+        incidentId, action: 'acknowledge',
+      }, { cookie: owner.cookie });
+      assert.equal(action.status, 200);
+      const loaded = await h.post('/v1/incidents/get', { incidentId }, { cookie: owner.cookie });
+      assert.equal(((await loaded.json()) as { incident: { status: string } }).incident.status, 'acknowledged');
+      assert.deepEqual((await h.app.incidents.listEvents(owner.userId, incidentId)).map((event) => event.eventType), [
+        'incident.declared', 'incident.acknowledged',
+      ]);
+      assert.deepEqual((await h.app.incidents.mobileInbox(owner.userId)).incidents[0]?.availableActions, ['resolve']);
+    } finally {
+      await h.close();
+    }
+  });
+});
+
+
 describe('incident drills and game days (OB-064)', () => {
   it('creates a Team-gated tabletop drill, keeps it owner-scoped and records operator-confirmed execution steps', async () => {
     const h: Harness = await startHarness();

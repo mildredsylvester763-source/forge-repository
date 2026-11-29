@@ -3,7 +3,7 @@ import { AppError } from '../../kernel/errors.ts';
 import type { Clock } from '../../kernel/clock.ts';
 import type { AutomaticIncidentResult, IncidentStore } from './store.ts';
 import { calculateIncidentBlastRadius, estimateIncidentCustomerImpact, parseIncidentBlastRadiusInput, type IncidentBlastRadiusResult, type IncidentCustomerImpactEstimate } from './blast-radius.ts';
-import type { CompleteRunbookStepInput, CreateIncidentActionItemInput, CreateRunbookInput, CreateRunbookFromLearningLoopInput, DeclareAutomaticIncidentInput, DeclareManualIncidentInput, IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentAutoTrigger, IncidentEventRecord, IncidentLearningAlertCandidate, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentLearningTestCandidate, IncidentLifecycleMutationResult, IncidentAnalyticsResult, IncidentMetric, IncidentPostmortemDraft, IncidentDrillMode, IncidentDrillRecord, CreateIncidentDrillInput, IncidentRecord, SimilarPastIncidentMatch, SimilarPastIncidentSearchResult, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookRecord, RunbookStepDefinition } from './types.ts';
+import type { CompleteRunbookStepInput, CreateIncidentActionItemInput, CreateRunbookInput, CreateRunbookFromLearningLoopInput, DeclareAutomaticIncidentInput, DeclareManualIncidentInput, IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentAutoTrigger, IncidentEventRecord, IncidentLearningAlertCandidate, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentLearningTestCandidate, IncidentLifecycleMutationResult, IncidentMobileAction, IncidentMobileActionResult, IncidentMobileInbox, IncidentAnalyticsResult, IncidentMetric, IncidentPostmortemDraft, IncidentDrillMode, IncidentDrillRecord, CreateIncidentDrillInput, IncidentRecord, SimilarPastIncidentMatch, SimilarPastIncidentSearchResult, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookRecord, RunbookStepDefinition } from './types.ts';
 
 export type IncidentServiceResult = AutomaticIncidentResult;
 
@@ -61,6 +61,12 @@ function validDescription(value: unknown): string {
   if (value === undefined) return '';
   if (typeof value !== 'string' || value.trim().length > 2000) throw new AppError(400, 'incident_invalid', 'description must not exceed 2000 characters.');
   return value.trim();
+}
+
+function mobileActionsFor(status: IncidentRecord['status']): IncidentMobileAction[] {
+  if (status === 'open') return ['acknowledge', 'resolve'];
+  if (status === 'acknowledged') return ['resolve'];
+  return [];
 }
 
 export class IncidentService {
@@ -148,6 +154,42 @@ export class IncidentService {
   }
   async list(ownerId: string): Promise<IncidentRecord[]> {
     return this.store.listByOwner(ownerId, 100);
+  }
+
+  /** OB-067 - a compact, bounded inbox containing only incidents that still need a response. */
+  async mobileInbox(ownerId: string): Promise<IncidentMobileInbox> {
+    const sourceRows = await this.store.listByOwner(ownerId, 101);
+    const activeRows = sourceRows.filter((incident) => incident.status !== 'resolved');
+    return {
+      generatedAt: this.clock(),
+      limit: 50,
+      truncated: sourceRows.length > 100 || activeRows.length > 50,
+      incidents: activeRows.slice(0, 50).map((incident) => ({
+        id: incident.id,
+        title: incident.title,
+        description: incident.description,
+        origin: incident.origin,
+        status: incident.status,
+        source: incident.source,
+        createdAt: incident.createdAt,
+        updatedAt: incident.updatedAt,
+        availableActions: mobileActionsFor(incident.status),
+      })),
+    };
+  }
+
+  /** OB-067 - one-tap actions reuse the same atomic, audited lifecycle transition as desktop callers. */
+  async mobileAction(ownerId: string, incidentId: string, action: unknown): Promise<IncidentMobileActionResult> {
+    if (action !== 'acknowledge' && action !== 'resolve') {
+      throw new AppError(400, 'incident_mobile_action_invalid', 'action must be acknowledge or resolve.');
+    }
+    const result = await this.transition(ownerId, incidentId, action === 'acknowledge' ? 'acknowledged' : 'resolved');
+    return {
+      action,
+      incident: result.incident,
+      changed: result.changed,
+      availableActions: mobileActionsFor(result.incident.status),
+    };
   }
 
   async searchSimilarPastIncidents(ownerId: string, incidentId: string): Promise<SimilarPastIncidentSearchResult> {

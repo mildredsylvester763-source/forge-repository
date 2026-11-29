@@ -282,6 +282,61 @@ it('persists incident acknowledgement and resolution transitions atomically in P
 });
 
 
+it('serves an owner-scoped mobile incident inbox and serializes concurrent one-tap actions in PostgreSQL', async (t) => {
+  const testPool = await makeTestPool();
+  try {
+    if (!testPool.real) { t.skip('requires the CI PostgreSQL service'); return; }
+    const now = 1_800_000_600_000;
+    const ownerId = randomUUID();
+    const otherId = randomUUID();
+    for (const [id, label] of [[ownerId, 'owner'], [otherId, 'other']] as const) {
+      await testPool.pool.query(
+        'INSERT INTO users (id,email,display_name,password_hash,status,created_at,updated_at,password_changed_at,password_compromised_at,version) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
+        [id, 'incident-mobile-' + label + '-' + id + '@forge.test', 'Mobile Incident ' + label, 'test-hash', 'active', now, now, now, null, 1],
+      );
+    }
+    let clock = now;
+    const store = new PostgresIncidentStore(testPool.pool);
+    const service = new IncidentService(store, () => clock);
+    const incident = await service.declareManual(ownerId, { title: 'PostgreSQL mobile incident' });
+    await service.declareManual(otherId, { title: 'Other owner mobile incident' });
+
+    const inbox = await service.mobileInbox(ownerId);
+    assert.deepEqual(inbox.incidents.map((item) => item.id), [incident.id]);
+    assert.deepEqual(inbox.incidents[0]?.availableActions, ['acknowledge', 'resolve']);
+    assert.equal((await service.mobileInbox(otherId)).incidents.length, 1);
+    await assert.rejects(service.mobileAction(otherId, incident.id, 'acknowledge'), /Incident not found/);
+
+    clock += 1000;
+    const acknowledgements = await Promise.all([
+      service.mobileAction(ownerId, incident.id, 'acknowledge'),
+      service.mobileAction(ownerId, incident.id, 'acknowledge'),
+    ]);
+    assert.equal(acknowledgements.filter((result) => result.changed).length, 1);
+    assert.ok(acknowledgements.every((result) => result.incident.status === 'acknowledged'));
+    assert.deepEqual(acknowledgements[0]?.availableActions, ['resolve']);
+    assert.deepEqual((await service.listEvents(ownerId, incident.id)).map((event) => event.eventType), [
+      'incident.declared', 'incident.acknowledged',
+    ]);
+
+    clock += 2000;
+    const resolved = await service.mobileAction(ownerId, incident.id, 'resolve');
+    assert.equal(resolved.changed, true);
+    assert.equal(resolved.incident.status, 'resolved');
+    assert.deepEqual(resolved.availableActions, []);
+    const repeated = await service.mobileAction(ownerId, incident.id, 'resolve');
+    assert.equal(repeated.changed, false);
+    assert.deepEqual((await service.listEvents(ownerId, incident.id)).map((event) => event.eventType), [
+      'incident.declared', 'incident.acknowledged', 'incident.resolved',
+    ]);
+    assert.equal((await service.mobileInbox(ownerId)).incidents.length, 0);
+  } finally {
+    await testPool.pool.end();
+    await testPool.cleanup();
+  }
+});
+
+
 it('persists incident tabletop and game-day drill definitions, executions and audit trail in PostgreSQL', async (t) => {
   const testPool = await makeTestPool();
   try {

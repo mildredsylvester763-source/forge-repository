@@ -20,6 +20,19 @@ export function incidentRoutes(service: IncidentService, identity: IdentityServi
         return { status: 201, body: { incident: await service.declareManual(ownerId, body) } };
       },
     },
+    '/v1/incidents/mobile': {
+      GET: async (ctx): Promise<HttpResult> => ({
+        status: 200,
+        body: await service.mobileInbox(await requireUser(ctx)),
+      }),
+    },
+    '/v1/incidents/mobile/action': {
+      POST: async (ctx): Promise<HttpResult> => {
+        const ownerId = await requireUser(ctx);
+        const body = parseFields(await ctx.json(), { incidentId: { max: 128 }, action: { max: 16 } });
+        return { status: 200, body: await service.mobileAction(ownerId, body.incidentId, body.action) };
+      },
+    },
     '/v1/incidents/get': {
       POST: async (ctx): Promise<HttpResult> => {
         const ownerId = await requireUser(ctx);
