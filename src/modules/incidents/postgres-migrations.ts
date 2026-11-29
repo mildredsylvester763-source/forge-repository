@@ -219,14 +219,7 @@ export const pgIncidentMigrations: readonly Migration[] = [{
       CREATE UNIQUE INDEX incident_security_mode_once_idx
         ON incident_events(owner_id, incident_id)
         WHERE event_type = 'incident.security_mode.enabled';
-      CREATE FUNCTION incident_security_mode_event_block_delete() RETURNS trigger LANGUAGE plpgsql AS $
-      BEGIN
-        IF OLD.event_type = 'incident.security_mode.enabled' THEN
-          RAISE EXCEPTION 'security incident evidence is preserved';
-        END IF;
-        RETURN OLD;
-      END;
-      $;
+      CREATE FUNCTION incident_security_mode_event_block_delete() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN IF OLD.event_type = ''incident.security_mode.enabled'' THEN RAISE EXCEPTION ''security incident evidence is preserved''; END IF; RETURN OLD; END;';
       CREATE TRIGGER incident_security_mode_event_no_delete BEFORE DELETE ON incident_events
         FOR EACH ROW EXECUTE FUNCTION incident_security_mode_event_block_delete();
     `
