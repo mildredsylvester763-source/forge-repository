@@ -59,7 +59,7 @@ describe('security kit: scanText', () => {
     const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c';
     const dbUrl = 'postgres://admin:Sup3rS3cretPass@db.internal.example:5432/forge';
     const findings = scanText(`${pem}\nBearer ${jwt}\nurl=${dbUrl}\n`, 'mixed.txt');
-    const byRule = new Map(findings.map((f) => [f.ruleId, f]));
+    const byRule = new Map<string, Finding>(findings.map((f): [string, Finding] => [f.ruleId, f]));
     assert.equal(byRule.get('private-key')?.severity, 'high');
     assert.equal(byRule.get('json-web-token')?.severity, 'medium');
     assert.ok(byRule.get('database-url-password'), 'db url password expected');
