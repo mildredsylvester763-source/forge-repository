@@ -6,7 +6,7 @@ import type { ScryptParams } from './modules/identity/password-hasher.ts';
 import { isEngineCode, isPlanId } from './modules/plans/index.ts';
 import type { CountryRow, FreeEngineLimits, PassCatalogEntry, PlanId, RateLimitRule } from './modules/plans/index.ts';
 import { validateCountryRow, validateRateLimitRule } from './modules/plans/index.ts';
-import type { IncidentAutoTrigger } from './modules/incidents/types.ts';
+import type { IncidentAutoTrigger, IncidentMonitorSource } from './modules/incidents/types.ts';
 
 export type Environment = 'development' | 'test' | 'production';
 
@@ -60,7 +60,7 @@ export interface ForgeConfig {
     /** Hook 9: server HMAC and domain-separated Ed25519 signing secret for access snapshots. */
     accessSecret: Buffer;
   };
-  incidents: { automaticTriggers: readonly IncidentAutoTrigger[] };
+  incidents: { automaticTriggers: readonly IncidentAutoTrigger[]; monitorSources: readonly IncidentMonitorSource[] };
   safety: {
     /** TS-793: owner-configured wrongful-block rate threshold; null keeps automatic tasking disabled until decided. */
     maxWrongfulBlockRate: number | null;
@@ -460,6 +460,32 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ForgeConfig {
     });
   }
 
+  const incidentMonitorSources: IncidentMonitorSource[] = [];
+  if (env.FORGE_INCIDENT_MONITOR_SOURCES !== undefined && env.FORGE_INCIDENT_MONITOR_SOURCES !== '') {
+    let parsedSources: unknown;
+    try { parsedSources = JSON.parse(env.FORGE_INCIDENT_MONITOR_SOURCES); }
+    catch { throw new ConfigError('FORGE_INCIDENT_MONITOR_SOURCES must be a JSON array of source, ownerId and secretBase64 entries'); }
+    if (!Array.isArray(parsedSources) || parsedSources.length > 100) throw new ConfigError('FORGE_INCIDENT_MONITOR_SOURCES must contain at most 100 entries');
+    const seenSources = new Set<string>();
+    for (const raw of parsedSources) {
+      if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) throw new ConfigError('FORGE_INCIDENT_MONITOR_SOURCES entries must be objects');
+      const value = raw as Record<string, unknown>;
+      if (Object.keys(value).some((key) => !['source', 'ownerId', 'secretBase64'].includes(key))) throw new ConfigError('FORGE_INCIDENT_MONITOR_SOURCES contains an unknown field');
+      const source = value.source;
+      const ownerId = value.ownerId;
+      const encodedSecret = value.secretBase64;
+      if (typeof source !== 'string' || !/^[a-z][a-z0-9._:-]{0,63}$/.test(source) ||
+          typeof ownerId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(ownerId) ||
+          typeof encodedSecret !== 'string' || encodedSecret.length > 1024) {
+        throw new ConfigError('FORGE_INCIDENT_MONITOR_SOURCES requires a valid source, ownerId and base64 secret');
+      }
+      if (seenSources.has(source)) throw new ConfigError('FORGE_INCIDENT_MONITOR_SOURCES source identifiers must be unique');
+      if (!incidentAutomaticTriggers.some((trigger) => trigger.source === source)) throw new ConfigError('Each monitor source must also appear in FORGE_INCIDENT_AUTO_TRIGGERS');
+      seenSources.add(source);
+      incidentMonitorSources.push({ source, ownerId, secret: secret(encodedSecret, 'FORGE_INCIDENT_MONITOR_SOURCES secretBase64') });
+    }
+  }
+
   const currentPepperVersion = Math.max(...peppers.keys());
   const maxWrongfulBlockRate = optionalUnitRate(env, 'FORGE_SAFETY_MAX_WRONGFUL_BLOCK_RATE');
 
@@ -514,7 +540,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ForgeConfig {
       accessSnapshotTtlHours,
       accessSecret,
     },
-    incidents: { automaticTriggers: incidentAutomaticTriggers },
+    incidents: { automaticTriggers: incidentAutomaticTriggers, monitorSources: incidentMonitorSources },
     safety: { maxWrongfulBlockRate },
     storage: {
       databaseUrl,
