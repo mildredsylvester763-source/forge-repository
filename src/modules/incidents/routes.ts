@@ -1,17 +1,51 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { AppError } from '../../kernel/errors.ts';
 import type { HttpResult, RequestContext, RouteTable } from '../../kernel/http.ts';
 import { parseFields } from '../../kernel/validate.ts';
 import { IdentityService, sessionCredential } from '../identity/index.ts';
 import type { IncidentService } from './incident-service.ts';
-import type { CompleteRunbookStepInput, CreateRunbookInput, CreateIncidentDrillInput } from './types.ts';
+import type { CompleteRunbookStepInput, CreateRunbookInput, CreateIncidentDrillInput, IncidentMonitorSource } from './types.ts';
 
-export function incidentRoutes(service: IncidentService, identity: IdentityService, cookie: { name: string }): RouteTable {
+function validMonitorSignature(secret: Buffer, timestamp: string | undefined, signature: string | undefined, rawBody: Buffer, now: number): boolean {
+  if (!timestamp || !/^[0-9]{10}$/.test(timestamp) || !signature || !/^sha256=[a-f0-9]{64}$/i.test(signature)) return false;
+  const sentAt = Number(timestamp) * 1000;
+  if (!Number.isSafeInteger(sentAt) || Math.abs(now - sentAt) > 5 * 60_000) return false;
+  const supplied = Buffer.from(signature.slice(7).toLowerCase(), 'hex');
+  const expected = createHmac('sha256', secret).update(timestamp).update('.').update(rawBody).digest();
+  return supplied.length === expected.length && timingSafeEqual(supplied, expected);
+}
+
+export function incidentRoutes(service: IncidentService, identity: IdentityService, cookie: { name: string }, monitorSources: readonly IncidentMonitorSource[] = [], clock: () => number = Date.now): RouteTable {
   const requireUser = async (ctx: RequestContext): Promise<string> => {
     const auth = await identity.authenticate(sessionCredential(ctx, cookie.name));
     if (!auth) throw new AppError(401, 'unauthenticated', 'Sign in required.');
     return auth.user.id;
   };
   return {
+    /** HMAC-authenticated machine endpoint. Signature covers `${timestamp}.${rawBody}`. */
+    '/v1/incidents/monitor-events': {
+      POST: async (ctx): Promise<HttpResult> => {
+        const sourceId = (ctx.header('x-forge-source') ?? '').trim();
+        const monitor = monitorSources.find((item) => item.source === sourceId);
+        if (!monitor) throw new AppError(401, 'incident_monitor_unauthorized', 'Monitoring source authentication failed.');
+        const raw = ctx.rawBody ? await ctx.rawBody() : Buffer.from(JSON.stringify(await ctx.json()));
+        if (!validMonitorSignature(monitor.secret, ctx.header('x-forge-timestamp'), ctx.header('x-forge-signature'), raw, clock())) {
+          throw new AppError(401, 'incident_monitor_unauthorized', 'Monitoring source authentication failed.');
+        }
+        const body = await ctx.json();
+        const input = parseFields(body, {
+          source: { max: 64 }, signal: { max: 64 }, eventId: { max: 128 }, dedupeKey: { max: 128, optional: true },
+          title: { max: 160 }, description: { max: 2000, optional: true },
+        });
+        if (input.source !== monitor.source) throw new AppError(400, 'incident_monitor_source_mismatch', 'The signed source does not match the configured source.');
+        const detectedAt = body.detectedAt;
+        if (typeof detectedAt !== 'number' || !Number.isSafeInteger(detectedAt) || detectedAt < 0 || detectedAt > clock()) {
+          throw new AppError(400, 'incident_monitor_timestamp_invalid', 'detectedAt must be a non-negative Unix-millisecond timestamp no later than server time.');
+        }
+        const result = await service.declareAutomatically(monitor.ownerId, { ...input, detectedAt });
+        return { status: result.created ? 201 : 200, body: result };
+      },
+    },
     '/v1/incidents': {
       GET: async (ctx): Promise<HttpResult> => ({ status: 200, body: { incidents: await service.list(await requireUser(ctx)) } }),
       POST: async (ctx): Promise<HttpResult> => {
