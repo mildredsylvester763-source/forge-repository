@@ -30,7 +30,7 @@ describe('security kit: entropy and placeholders', () => {
     assert.equal(shannonEntropy(''), 0);
     assert.ok(shannonEntropy('aaaaaaaaaaaaaaaa') < 0.1);
     assert.ok(shannonEntropy('Kx9$mQ2vLp7#Rt4z') > 3.4);
-    for (const p of ['${DB_PASSWORD}', '$MY_SECRET', 'changeme', 'your-password-here', 'EXAMPLE_KEY', 'xxxREDACTEDxxx', 'process.env.SIGNING_KEY']) {
+    for (const p of ['${DB_PASSWORD}', '$MY_SECRET', 'changeme', 'your-password-here', 'EXAMPLE_KEY', 'xxxxREDACTEDxxxx', 'redacted-value-goes-here', 'process.env.SIGNING_KEY']) {
       assert.equal(isPlaceholder(p), true, p);
     }
     assert.equal(isPlaceholder('Kx9$mQ2vLp7#Rt4zAb'), false);
