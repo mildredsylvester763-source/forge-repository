@@ -577,6 +577,10 @@ export function buildApp(config: ForgeConfig, overrides: AppOverrides = {}): For
     ...trainingDataRoutes(trainingData, identity, config.cookie),
     ...statusPageRoutes(statusPages, identity, config.cookie),
     ...incidentRoutes(incidents, identity, config.cookie, config.incidents.monitorSources, clock, async (ownerId) => {
+      const userLimit = await plans.enforceUserRateLimit(ownerId);
+      if (!userLimit.ok) throw new AppError(429, 'rate_limited', 'Too many monitoring events. Slow down.', {
+        details: { scope: 'user', retryAfterMs: userLimit.retryAfterMs },
+      });
       const decision = await plans.canUse(ownerId, 'OB-065');
       if (decision.allowed) return;
       if (decision.reason === 'feature_off') throw new AppError(503, 'feature_off', 'This feature is temporarily switched off.');
