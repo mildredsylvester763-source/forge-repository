@@ -576,7 +576,7 @@ export function buildApp(config: ForgeConfig, overrides: AppOverrides = {}): For
     ...trainingDataRoutes(trainingData, identity, config.cookie),
     ...statusPageRoutes(statusPages, identity, config.cookie),
     ...incidentRoutes(incidents, identity, config.cookie),
-    ...slaCreditPolicyRoutes(incidents, identity, config.cookie, config.plans.adminUsers, clock),
+    ...slaCreditPolicyRoutes(storage.incidents, identity, config.cookie, config.plans.adminUsers, clock),
     ...plansRoutes(plans, identity, config.cookie, config.plans, new HmacPaymentProvider(config.plans.paymentWebhookSecret)),
   };
 
