@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { ForgeConfig } from './config.ts';
+import { AppError } from './kernel/errors.ts';
 import { systemClock, type Clock } from './kernel/clock.ts';
 import { InMemoryEventStore, type EventStore } from './kernel/events.ts';
 import { createHttpHandler, type RouteTable } from './kernel/http.ts';
@@ -575,7 +576,15 @@ export function buildApp(config: ForgeConfig, overrides: AppOverrides = {}): For
     ...aiTrainingRoutes(aiTraining, identity, config.cookie),
     ...trainingDataRoutes(trainingData, identity, config.cookie),
     ...statusPageRoutes(statusPages, identity, config.cookie),
-    ...incidentRoutes(incidents, identity, config.cookie, config.incidents.monitorSources, clock),
+    ...incidentRoutes(incidents, identity, config.cookie, config.incidents.monitorSources, clock, async (ownerId) => {
+      const decision = await plans.canUse(ownerId, 'OB-065');
+      if (decision.allowed) return;
+      if (decision.reason === 'feature_off') throw new AppError(503, 'feature_off', 'This feature is temporarily switched off.');
+      if (decision.reason === 'team_seats_required') throw new AppError(402, 'team_seats_required', 'This Team feature requires at least three workspace seats.');
+      throw new AppError(402, 'plan_required', `The ${decision.feature} feature is not part of the ${decision.plan} plan.`, {
+        details: { feature: decision.feature, gate: decision.gate, plan: decision.plan, reason: decision.reason },
+      });
+    }),
     ...slaCreditPolicyRoutes(storage.incidents, identity, config.cookie, config.plans.adminUsers, clock),
     ...plansRoutes(plans, identity, config.cookie, config.plans, new HmacPaymentProvider(config.plans.paymentWebhookSecret)),
   };
