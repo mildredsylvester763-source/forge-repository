@@ -1,3 +1,4 @@
+import { createHmac } from 'node:crypto';
 import { describe, it } from 'node:test';
 import { strict as assert } from 'node:assert';
 import { GOOD_PASSWORD, sessionCookie, startHarness, type Harness } from './helpers.ts';
@@ -1086,6 +1087,73 @@ describe('incident lifecycle and analytics (OB-065)', () => {
       assert.equal(body.incidents[0]?.timeToAcknowledgeMs,2500); assert.equal(body.incidents[0]?.timeToResolveMs,6000);
       assert.equal(body.incidents[0]?.recurrenceCount,1);
     } finally { await h.close(); }
+  });
+  it('accepts only fresh HMAC-signed monitor events and measures source-reported time to detect', async () => {
+    const secret = Buffer.alloc(32, 23);
+    const h = await startHarness({
+      FORGE_INCIDENT_AUTO_TRIGGERS: JSON.stringify([{ source: 'monitor', signal: 'service_unavailable' }]),
+      FORGE_INCIDENT_MONITOR_SOURCES: JSON.stringify([{ source: 'monitor', ownerId: 'pending-owner', secretBase64: secret.toString('base64') }]),
+    });
+    try {
+      const owner = await signedIn(h, 'incident-monitor-owner@forge.test');
+      await h.app.plans.setPlan(owner.userId, 'studio');
+      const binding = h.config.incidents.monitorSources[0] as { source: string; ownerId: string; secret: Buffer };
+      binding.ownerId = owner.userId;
+      const payload = {
+        source: 'monitor',
+        signal: 'service_unavailable',
+        eventId: 'monitor-event-001',
+        dedupeKey: 'public-api',
+        title: 'Public API unavailable',
+        description: 'The monitor observed sustained failures.',
+        detectedAt: h.clock.now - 9_000,
+      };
+      const timestamp = String(Math.floor(h.clock.now / 1000));
+      const raw = JSON.stringify(payload);
+      const signature = 'sha256=' + createHmac('sha256', secret).update(timestamp).update('.').update(raw).digest('hex');
+      const headers = { 'x-forge-source': 'monitor', 'x-forge-timestamp': timestamp, 'x-forge-signature': signature };
+
+      const forged = await h.post('/v1/incidents/monitor-events', payload, {
+        headers: { ...headers, 'x-forge-signature': 'sha256=' + '0'.repeat(64) },
+      });
+      assert.equal(forged.status, 401);
+
+      const staleTimestamp = String(Math.floor(h.clock.now / 1000) - 600);
+      const staleSignature = 'sha256=' + createHmac('sha256', secret).update(staleTimestamp).update('.').update(raw).digest('hex');
+      const stale = await h.post('/v1/incidents/monitor-events', payload, {
+        headers: { ...headers, 'x-forge-timestamp': staleTimestamp, 'x-forge-signature': staleSignature },
+      });
+      assert.equal(stale.status, 401);
+
+      const accepted = await h.post('/v1/incidents/monitor-events', payload, { headers });
+      assert.equal(accepted.status, 201, JSON.stringify(await accepted.clone().json()));
+      const body = await accepted.json() as { incident: { id: string }; created: boolean; duplicate: boolean };
+      assert.equal(body.created, true);
+      assert.equal(body.duplicate, false);
+
+      const duplicate = await h.post('/v1/incidents/monitor-events', payload, { headers });
+      assert.equal(duplicate.status, 200);
+      assert.equal(((await duplicate.json()) as { duplicate: boolean }).duplicate, true);
+
+      const report = await h.post('/v1/incidents/analytics', {}, { cookie: owner.cookie });
+      assert.equal(report.status, 200);
+      const analytics = await report.json() as {
+        incidents: Array<{
+          incidentId: string;
+          detectedAt: number | null;
+          detectionSource: string | null;
+          timeToDetectMs: number | null;
+          timeToDetectUnavailableReason: string | null;
+        }>;
+      };
+      assert.equal(analytics.incidents[0]?.incidentId, body.incident.id);
+      assert.equal(analytics.incidents[0]?.detectedAt, payload.detectedAt);
+      assert.equal(analytics.incidents[0]?.detectionSource, 'monitor');
+      assert.equal(analytics.incidents[0]?.timeToDetectMs, 9_000);
+      assert.equal(analytics.incidents[0]?.timeToDetectUnavailableReason, null);
+    } finally {
+      await h.close();
+    }
   });
   it('keeps Studio eligible for the Team-gated incident analytics route', async () => {
     const h: Harness = await startHarness();
