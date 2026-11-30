@@ -33,12 +33,12 @@ export function incidentRoutes(service: IncidentService, identity: IdentityServi
           throw new AppError(401, 'incident_monitor_unauthorized', 'Monitoring source authentication failed.');
         }
         const body = await ctx.json();
-        const input = parseFields(body, {
+        const { detectedAt, ...textFields } = body;
+        const input = parseFields(textFields, {
           source: { max: 64 }, signal: { max: 64 }, eventId: { max: 128 }, dedupeKey: { max: 128, optional: true },
           title: { max: 160 }, description: { max: 2000, optional: true },
         });
         if (input.source !== monitor.source) throw new AppError(400, 'incident_monitor_source_mismatch', 'The signed source does not match the configured source.');
-        const detectedAt = body.detectedAt;
         if (typeof detectedAt !== 'number' || !Number.isSafeInteger(detectedAt) || detectedAt < 0 || detectedAt > clock()) {
           throw new AppError(400, 'incident_monitor_timestamp_invalid', 'detectedAt must be a non-negative Unix-millisecond timestamp no later than server time.');
         }
