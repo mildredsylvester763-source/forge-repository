@@ -1096,7 +1096,6 @@ describe('incident lifecycle and analytics (OB-065)', () => {
     });
     try {
       const owner = await signedIn(h, 'incident-monitor-owner@forge.test');
-      await h.app.plans.setPlan(owner.userId, 'studio');
       const binding = h.config.incidents.monitorSources[0] as { source: string; ownerId: string; secret: Buffer };
       binding.ownerId = owner.userId;
       const payload = {
@@ -1124,6 +1123,10 @@ describe('incident lifecycle and analytics (OB-065)', () => {
         headers: { ...headers, 'x-forge-timestamp': staleTimestamp, 'x-forge-signature': staleSignature },
       });
       assert.equal(stale.status, 401);
+
+      const blockedByPlan = await h.post('/v1/incidents/monitor-events', payload, { headers });
+      assert.equal(blockedByPlan.status, 402);
+      await h.app.plans.setPlan(owner.userId, 'studio');
 
       const accepted = await h.post('/v1/incidents/monitor-events', payload, { headers });
       assert.equal(accepted.status, 201, JSON.stringify(await accepted.clone().json()));
