@@ -15,7 +15,7 @@ function validMonitorSignature(secret: Buffer, timestamp: string | undefined, si
   return supplied.length === expected.length && timingSafeEqual(supplied, expected);
 }
 
-export function incidentRoutes(service: IncidentService, identity: IdentityService, cookie: { name: string }, monitorSources: readonly IncidentMonitorSource[] = [], clock: () => number = Date.now): RouteTable {
+export function incidentRoutes(service: IncidentService, identity: IdentityService, cookie: { name: string }, monitorSources: readonly IncidentMonitorSource[] = [], clock: () => number = Date.now, authorizeMonitor: ((ownerId: string) => Promise<void>) | null = null): RouteTable {
   const requireUser = async (ctx: RequestContext): Promise<string> => {
     const auth = await identity.authenticate(sessionCredential(ctx, cookie.name));
     if (!auth) throw new AppError(401, 'unauthenticated', 'Sign in required.');
@@ -42,6 +42,8 @@ export function incidentRoutes(service: IncidentService, identity: IdentityServi
         if (typeof detectedAt !== 'number' || !Number.isSafeInteger(detectedAt) || detectedAt < 0 || detectedAt > clock()) {
           throw new AppError(400, 'incident_monitor_timestamp_invalid', 'detectedAt must be a non-negative Unix-millisecond timestamp no later than server time.');
         }
+        if (!authorizeMonitor) throw new AppError(503, 'incident_monitor_entitlement_unavailable', 'Monitor ingestion entitlement checks are unavailable.');
+        await authorizeMonitor(monitor.ownerId);
         const result = await service.declareAutomatically(monitor.ownerId, { ...input, detectedAt });
         return { status: result.created ? 201 : 200, body: result };
       },
