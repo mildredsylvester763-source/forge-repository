@@ -273,7 +273,7 @@ export const incidentMigrations: readonly Migration[] = [{
   {
     version: 10,
     name: 'configurable_sla_credit_policy_disabled_until_approval',
-    sql: \`
+    sql: `
       CREATE TABLE incident_sla_credit_policies (
         id TEXT PRIMARY KEY,
         owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -305,7 +305,7 @@ export const incidentMigrations: readonly Migration[] = [{
       CREATE INDEX incident_sla_credit_policy_events_owner_idx ON incident_sla_credit_policy_events(owner_id, service_key, event_sequence);
       CREATE TRIGGER incident_sla_credit_policy_events_block_update BEFORE UPDATE ON incident_sla_credit_policy_events
         BEGIN SELECT RAISE(ABORT, 'SLA credit policy events are append-only'); END;
-    \`
+    `
   }
 
 ];

@@ -257,7 +257,7 @@ export const pgIncidentMigrations: readonly Migration[] = [{
   ,{
     version: 10,
     name: 'configurable_sla_credit_policy_disabled_until_approval',
-    sql: \`
+    sql: `
       CREATE TABLE incident_sla_credit_policies (
         id TEXT PRIMARY KEY,
         owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -291,7 +291,7 @@ export const pgIncidentMigrations: readonly Migration[] = [{
         'BEGIN RAISE EXCEPTION ''SLA credit policy events are append-only''; END;';
       CREATE TRIGGER incident_sla_credit_policy_events_block_update_trigger BEFORE UPDATE ON incident_sla_credit_policy_events
         FOR EACH ROW EXECUTE FUNCTION incident_sla_credit_policy_events_block_update();
-    \`
+    `
   }
 
 ];

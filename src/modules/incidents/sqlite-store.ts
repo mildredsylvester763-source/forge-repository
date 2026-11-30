@@ -607,7 +607,7 @@ export class SqliteIncidentStore implements IncidentStore {
   }
   async saveSlaCreditPolicyDraft(record:SlaCreditPolicyRecord,event:SlaCreditPolicyEventDraft):Promise<SlaCreditPolicyRecord>{
     return transaction(this.db,()=>{
-      this.db.prepare(\`INSERT INTO incident_sla_credit_policies
+      this.db.prepare(`INSERT INTO incident_sla_credit_policies
         (id,owner_id,service_key,enabled,approval_status,uptime_target_json,downtime_source,maintenance_exclusions_json,formula_json,credit_cap_minor,currency_code,credit_destination,revision,created_at,updated_at,approved_by,approved_at)
         VALUES (?,?,?,0,'pending',?,?,?,?,?,?,?,1,?,?,NULL,NULL)
         ON CONFLICT(owner_id,service_key) DO UPDATE SET
@@ -615,7 +615,7 @@ export class SqliteIncidentStore implements IncidentStore {
         maintenance_exclusions_json=excluded.maintenance_exclusions_json,formula_json=excluded.formula_json,
         credit_cap_minor=excluded.credit_cap_minor,currency_code=excluded.currency_code,credit_destination=excluded.credit_destination,
         enabled=0,approval_status='pending',revision=incident_sla_credit_policies.revision+1,
-        updated_at=MAX(incident_sla_credit_policies.updated_at,excluded.updated_at),approved_by=NULL,approved_at=NULL\`).run(
+        updated_at=MAX(incident_sla_credit_policies.updated_at,excluded.updated_at),approved_by=NULL,approved_at=NULL`).run(
         record.id,record.ownerId,record.serviceKey,record.uptimeTarget===null?null:JSON.stringify(record.uptimeTarget),record.downtimeSource,
         record.maintenanceExclusions===null?null:JSON.stringify(record.maintenanceExclusions),record.formula===null?null:JSON.stringify(record.formula),
         record.creditCapMinor,record.currencyCode,record.creditDestination,record.createdAt,record.updatedAt);
@@ -633,7 +633,7 @@ export class SqliteIncidentStore implements IncidentStore {
       if(current.enabled||current.approvalStatus!=='pending'||current.uptimeTarget===null||current.downtimeSource===null||current.maintenanceExclusions===null||
         current.formula===null||current.creditCapMinor===null||current.currencyCode===null||current.creditDestination===null)return null;
       const at=Math.max(approvedAt,current.updatedAt);
-      const result=this.db.prepare(\"UPDATE incident_sla_credit_policies SET enabled=1,approval_status='approved',approved_by=?,approved_at=?,updated_at=? WHERE owner_id=? AND service_key=? AND enabled=0 AND approval_status='pending'\").run(adminId,at,at,ownerId,serviceKey);
+      const result=this.db.prepare("UPDATE incident_sla_credit_policies SET enabled=1,approval_status='approved',approved_by=?,approved_at=?,updated_at=? WHERE owner_id=? AND service_key=? AND enabled=0 AND approval_status='pending'").run(adminId,at,at,ownerId,serviceKey);
       if(result.changes!==1)return null;const row=this.db.prepare('SELECT * FROM incident_sla_credit_policies WHERE owner_id=? AND service_key=?').get(ownerId,serviceKey) as SlaCreditPolicyRow|undefined;
       if(!row)throw new Error('sla_credit_policy_approval_lost');const saved=slaCreditPolicyRecord(row);
       this.db.prepare('INSERT INTO incident_sla_credit_policy_events (id,policy_id,owner_id,service_key,event_type,actor_id,reason,payload_json,occurred_at) VALUES (?,?,?,?,?,?,?,?,?)')

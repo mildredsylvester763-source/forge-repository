@@ -593,7 +593,7 @@ export class PostgresIncidentStore implements IncidentStore {
   }
   async saveSlaCreditPolicyDraft(record:SlaCreditPolicyRecord,event:SlaCreditPolicyEventDraft):Promise<SlaCreditPolicyRecord>{
     return withTransaction(this.pool,async(conn)=>{
-      const r=await conn.query<SlaCreditPolicyRow>(\`INSERT INTO incident_sla_credit_policies
+      const r=await conn.query<SlaCreditPolicyRow>(`INSERT INTO incident_sla_credit_policies
         (id,owner_id,service_key,enabled,approval_status,uptime_target_json,downtime_source,maintenance_exclusions_json,formula_json,credit_cap_minor,currency_code,credit_destination,revision,created_at,updated_at,approved_by,approved_at)
         VALUES ($1,$2,$3,FALSE,'pending',$4,$5,$6,$7,$8,$9,$10,1,$11,$12,NULL,NULL)
         ON CONFLICT(owner_id,service_key) DO UPDATE SET
@@ -602,7 +602,7 @@ export class PostgresIncidentStore implements IncidentStore {
         credit_cap_minor=EXCLUDED.credit_cap_minor,currency_code=EXCLUDED.currency_code,credit_destination=EXCLUDED.credit_destination,
         enabled=FALSE,approval_status='pending',revision=incident_sla_credit_policies.revision+1,
         updated_at=GREATEST(incident_sla_credit_policies.updated_at,EXCLUDED.updated_at),approved_by=NULL,approved_at=NULL
-        RETURNING *\`,[record.id,record.ownerId,record.serviceKey,record.uptimeTarget===null?null:JSON.stringify(record.uptimeTarget),
+        RETURNING *`,[record.id,record.ownerId,record.serviceKey,record.uptimeTarget===null?null:JSON.stringify(record.uptimeTarget),
         record.downtimeSource,record.maintenanceExclusions===null?null:JSON.stringify(record.maintenanceExclusions),
         record.formula===null?null:JSON.stringify(record.formula),record.creditCapMinor,record.currencyCode,record.creditDestination,record.createdAt,record.updatedAt]);
       if(!r.rows[0])throw new Error('sla_credit_policy_upsert_failed');const saved=slaCreditPolicyRecord(r.rows[0]);
@@ -618,9 +618,9 @@ export class PostgresIncidentStore implements IncidentStore {
       if(current.enabled||current.approvalStatus!=='pending'||current.uptimeTarget===null||current.downtimeSource===null||current.maintenanceExclusions===null||
         current.formula===null||current.creditCapMinor===null||current.currencyCode===null||current.creditDestination===null)return null;
       const at=Math.max(approvedAt,current.updatedAt);
-      const updated=await conn.query<SlaCreditPolicyRow>(\"UPDATE incident_sla_credit_policies SET enabled=TRUE,approval_status='approved',approved_by=$1,approved_at=$2,updated_at=$2 WHERE owner_id=$3 AND service_key=$4 AND enabled=FALSE AND approval_status='pending' RETURNING *\",[adminId,at,ownerId,serviceKey]);
+      const updated=await conn.query<SlaCreditPolicyRow>("UPDATE incident_sla_credit_policies SET enabled=TRUE,approval_status='approved',approved_by=$1,approved_at=$2,updated_at=$2 WHERE owner_id=$3 AND service_key=$4 AND enabled=FALSE AND approval_status='pending' RETURNING *",[adminId,at,ownerId,serviceKey]);
       if(!updated.rows[0])return null;const saved=slaCreditPolicyRecord(updated.rows[0]);
-      await conn.query(\"INSERT INTO incident_sla_credit_policy_events (id,policy_id,owner_id,service_key,event_type,actor_id,reason,payload_json,occurred_at) VALUES ($1,$2,$3,$4,'approved',$5,$6,$7,$8)\",
+      await conn.query("INSERT INTO incident_sla_credit_policy_events (id,policy_id,owner_id,service_key,event_type,actor_id,reason,payload_json,occurred_at) VALUES ($1,$2,$3,$4,'approved',$5,$6,$7,$8)",
         [event.id,saved.id,event.ownerId,event.serviceKey,event.actorId,event.reason,JSON.stringify(event.payload),at]);
       return saved;
     });
