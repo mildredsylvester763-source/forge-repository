@@ -1,6 +1,6 @@
 import type { AutomaticIncidentResult, IncidentStore } from './store.ts';
 import type { IncidentAlertCreateInput, IncidentAlertMutationResult, IncidentAlertPreferences, IncidentAlertRecord } from './alert-controls.ts';
-import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentRecord, IncidentStatus, IncidentLifecycleMutationResult, IncidentPublicPostmortemRecord, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord } from './types.ts';
+import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentRecord, IncidentStatus, IncidentLifecycleMutationResult, IncidentPublicPostmortemRecord, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord, SlaCreditPolicyEventDraft, SlaCreditPolicyEventRecord, SlaCreditPolicyRecord } from './types.ts';
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 const boundedTake = (take: number): number => Math.max(1, Math.floor(take));
@@ -16,6 +16,8 @@ export class InMemoryIncidentStore implements IncidentStore {
   private readonly alertPreferences = new Map<string, IncidentAlertPreferences>();
   private readonly alerts = new Map<string, IncidentAlertRecord>();
   private readonly publicPostmortems = new Map<string, IncidentPublicPostmortemRecord>();
+  private readonly slaCreditPolicies = new Map<string, SlaCreditPolicyRecord>();
+  private readonly slaCreditPolicyEvents: SlaCreditPolicyEventRecord[] = [];
 
   async createManual(incident: IncidentRecord, event: IncidentEventRecord): Promise<IncidentRecord> {
     if (this.incidents.has(incident.id) || this.events.has(event.id)) throw new Error('incident_id_conflict');
@@ -357,6 +359,35 @@ export class InMemoryIncidentStore implements IncidentStore {
     this.publicPostmortems.set(publicationId, copy(updated));
     this.events.set(event.id, copy(event));
     return copy(updated);
+  }
+
+
+  private slaPolicyKey(ownerId: string, serviceKey: string): string { return JSON.stringify([ownerId, serviceKey]); }
+  async getSlaCreditPolicy(ownerId: string, serviceKey: string): Promise<SlaCreditPolicyRecord | null> {
+    const record=this.slaCreditPolicies.get(this.slaPolicyKey(ownerId,serviceKey)); return record?copy(record):null;
+  }
+  async listSlaCreditPolicies(ownerId: string): Promise<SlaCreditPolicyRecord[]> {
+    return [...this.slaCreditPolicies.values()].filter(x=>x.ownerId===ownerId).sort((a,b)=>a.serviceKey.localeCompare(b.serviceKey)).map(copy);
+  }
+  async saveSlaCreditPolicyDraft(record:SlaCreditPolicyRecord,event:SlaCreditPolicyEventDraft):Promise<SlaCreditPolicyRecord>{
+    const key=this.slaPolicyKey(record.ownerId,record.serviceKey),current=this.slaCreditPolicies.get(key);
+    const saved:SlaCreditPolicyRecord={...copy(record),id:current?.id??record.id,enabled:false,approvalStatus:'pending',
+      revision:(current?.revision??0)+1,createdAt:current?.createdAt??record.createdAt,
+      updatedAt:Math.max(current?.updatedAt??0,record.updatedAt),approvedBy:null,approvedAt:null};
+    const eventRecord:SlaCreditPolicyEventRecord={...copy(event),policyId:saved.id,occurredAt:Math.max(event.occurredAt,saved.updatedAt),eventSequence:this.slaCreditPolicyEvents.length+1};
+    this.slaCreditPolicies.set(key,copy(saved));this.slaCreditPolicyEvents.push(copy(eventRecord));return copy(saved);
+  }
+  async approveSlaCreditPolicy(ownerId:string,serviceKey:string,adminId:string,approvedAt:number,event:SlaCreditPolicyEventDraft):Promise<SlaCreditPolicyRecord|null>{
+    const key=this.slaPolicyKey(ownerId,serviceKey),current=this.slaCreditPolicies.get(key);
+    if(!current||current.enabled||current.approvalStatus!=='pending'||current.uptimeTarget===null||current.downtimeSource===null||
+      current.maintenanceExclusions===null||current.formula===null||current.creditCapMinor===null||current.currencyCode===null||current.creditDestination===null)return null;
+    const at=Math.max(approvedAt,current.updatedAt);
+    const saved:SlaCreditPolicyRecord={...copy(current),enabled:true,approvalStatus:'approved',approvedBy:adminId,approvedAt:at,updatedAt:at};
+    const eventRecord:SlaCreditPolicyEventRecord={...copy(event),policyId:saved.id,occurredAt:at,eventSequence:this.slaCreditPolicyEvents.length+1};
+    this.slaCreditPolicies.set(key,copy(saved));this.slaCreditPolicyEvents.push(copy(eventRecord));return copy(saved);
+  }
+  async listSlaCreditPolicyEvents(ownerId:string,serviceKey:string):Promise<SlaCreditPolicyEventRecord[]>{
+    return this.slaCreditPolicyEvents.filter(x=>x.ownerId===ownerId&&x.serviceKey===serviceKey).sort((a,b)=>a.eventSequence-b.eventSequence).map(copy);
   }
 
 }

@@ -1,5 +1,5 @@
 import type { IncidentAlertCreateInput, IncidentAlertMutationResult, IncidentAlertPreferences, IncidentAlertRecord } from './alert-controls.ts';
-import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentLifecycleMutationResult, IncidentRecord, IncidentStatus, IncidentPublicPostmortemRecord, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord } from './types.ts';
+import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentLifecycleMutationResult, IncidentRecord, IncidentStatus, IncidentPublicPostmortemRecord, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord, SlaCreditPolicyEventDraft, SlaCreditPolicyEventRecord, SlaCreditPolicyRecord } from './types.ts';
 
 export interface AutomaticIncidentResult {
   readonly incident: IncidentRecord;
@@ -44,4 +44,9 @@ export interface IncidentStore {
   listRunbookExecutionsByOwner(ownerId: string, take: number): Promise<RunbookExecutionRecord[]>;
   completeRunbookStep(ownerId: string, executionId: string, stepId: string, evidenceNote: string | null, event: RunbookAuditEventRecord): Promise<RunbookExecutionMutationResult | null>;
   listRunbookAuditEventsByOwner(ownerId: string, take: number): Promise<RunbookAuditEventRecord[]>;
+  getSlaCreditPolicy(ownerId: string, serviceKey: string): Promise<SlaCreditPolicyRecord | null>;
+  listSlaCreditPolicies(ownerId: string): Promise<SlaCreditPolicyRecord[]>;
+  saveSlaCreditPolicyDraft(record: SlaCreditPolicyRecord, event: SlaCreditPolicyEventDraft): Promise<SlaCreditPolicyRecord>;
+  approveSlaCreditPolicy(ownerId: string, serviceKey: string, adminId: string, approvedAt: number, event: SlaCreditPolicyEventDraft): Promise<SlaCreditPolicyRecord | null>;
+  listSlaCreditPolicyEvents(ownerId: string, serviceKey: string): Promise<SlaCreditPolicyEventRecord[]>;
 }

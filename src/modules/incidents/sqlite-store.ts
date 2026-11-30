@@ -1,7 +1,31 @@
 import { transaction, type Database } from '../../kernel/sqlite.ts';
 import type { AutomaticIncidentResult, IncidentStore } from './store.ts';
 import type { IncidentAlertCreateInput, IncidentAlertMutationResult, IncidentAlertPreferences, IncidentAlertRecord } from './alert-controls.ts';
-import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentRecord, IncidentStatus, IncidentLifecycleMutationResult, IncidentPublicPostmortemRecord, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord } from './types.ts';
+import type { IncidentActionItemMutationResult, IncidentActionItemRecord, IncidentEventRecord, IncidentLearningLoopMutationResult, IncidentLearningLoopRecord, IncidentRecord, IncidentStatus, IncidentLifecycleMutationResult, IncidentPublicPostmortemRecord, RunbookAuditEventRecord, RunbookExecutionMutationResult, RunbookExecutionRecord, RunbookMutationResult, RunbookRecord, SlaCreditPolicyEventDraft, SlaCreditPolicyEventRecord, SlaCreditPolicyRecord } from './types.ts';
+
+
+interface SlaCreditPolicyRow {
+ id:string;owner_id:string;service_key:string;enabled:number;approval_status:'pending'|'approved';
+ uptime_target_json:string|null;downtime_source:string|null;maintenance_exclusions_json:string|null;formula_json:string|null;
+ credit_cap_minor:number|null;currency_code:string|null;credit_destination:string|null;revision:number;
+ created_at:number;updated_at:number;approved_by:string|null;approved_at:number|null;
+}
+interface SlaCreditPolicyEventRow {
+ event_sequence:number;id:string;policy_id:string;owner_id:string;service_key:string;event_type:'configured'|'approved';
+ actor_id:string;reason:string;payload_json:string;occurred_at:number;
+}
+const slaCreditPolicyRecord=(r:SlaCreditPolicyRow):SlaCreditPolicyRecord=>({
+ id:r.id,ownerId:r.owner_id,serviceKey:r.service_key,enabled:r.enabled===1,approvalStatus:r.approval_status,
+ uptimeTarget:r.uptime_target_json===null?null:JSON.parse(r.uptime_target_json) as Record<string,unknown>,
+ downtimeSource:r.downtime_source,maintenanceExclusions:r.maintenance_exclusions_json===null?null:JSON.parse(r.maintenance_exclusions_json) as unknown[],
+ formula:r.formula_json===null?null:JSON.parse(r.formula_json) as SlaCreditPolicyRecord['formula'],
+ creditCapMinor:r.credit_cap_minor===null?null:Number(r.credit_cap_minor),currencyCode:r.currency_code,creditDestination:r.credit_destination,
+ revision:Number(r.revision),createdAt:Number(r.created_at),updatedAt:Number(r.updated_at),approvedBy:r.approved_by,approvedAt:r.approved_at===null?null:Number(r.approved_at),
+});
+const slaCreditPolicyEventRecord=(r:SlaCreditPolicyEventRow):SlaCreditPolicyEventRecord=>({
+ id:r.id,policyId:r.policy_id,ownerId:r.owner_id,serviceKey:r.service_key,eventType:r.event_type,actorId:r.actor_id,
+ reason:r.reason,payload:JSON.parse(r.payload_json) as Record<string,unknown>,occurredAt:Number(r.occurred_at),eventSequence:Number(r.event_sequence),
+});
 
 interface IncidentRow {
   id: string; owner_id: string; title: string; description: string; origin: 'manual' | 'automatic';
@@ -570,6 +594,56 @@ export class SqliteIncidentStore implements IncidentStore {
       this.insertEvent({id:eventId,incidentId:current.incidentId,ownerId,eventType:'incident.postmortem.revoked',actorKind:'user',actorId:ownerId,source:null,externalEventId:null,payload:{publicationId},occurredAt:revokedAt,createdAt:revokedAt});
       return {...current,revokedAt};
     });
+  }
+
+
+  async getSlaCreditPolicy(ownerId:string,serviceKey:string):Promise<SlaCreditPolicyRecord|null>{
+    const row=this.db.prepare('SELECT * FROM incident_sla_credit_policies WHERE owner_id=? AND service_key=?').get(ownerId,serviceKey) as SlaCreditPolicyRow|undefined;
+    return row?slaCreditPolicyRecord(row):null;
+  }
+  async listSlaCreditPolicies(ownerId:string):Promise<SlaCreditPolicyRecord[]>{
+    const rows=this.db.prepare('SELECT * FROM incident_sla_credit_policies WHERE owner_id=? ORDER BY service_key').all(ownerId) as unknown as SlaCreditPolicyRow[];
+    return rows.map(slaCreditPolicyRecord);
+  }
+  async saveSlaCreditPolicyDraft(record:SlaCreditPolicyRecord,event:SlaCreditPolicyEventDraft):Promise<SlaCreditPolicyRecord>{
+    return transaction(this.db,()=>{
+      this.db.prepare(\`INSERT INTO incident_sla_credit_policies
+        (id,owner_id,service_key,enabled,approval_status,uptime_target_json,downtime_source,maintenance_exclusions_json,formula_json,credit_cap_minor,currency_code,credit_destination,revision,created_at,updated_at,approved_by,approved_at)
+        VALUES (?,?,?,0,'pending',?,?,?,?,?,?,?,1,?,?,NULL,NULL)
+        ON CONFLICT(owner_id,service_key) DO UPDATE SET
+        uptime_target_json=excluded.uptime_target_json,downtime_source=excluded.downtime_source,
+        maintenance_exclusions_json=excluded.maintenance_exclusions_json,formula_json=excluded.formula_json,
+        credit_cap_minor=excluded.credit_cap_minor,currency_code=excluded.currency_code,credit_destination=excluded.credit_destination,
+        enabled=0,approval_status='pending',revision=incident_sla_credit_policies.revision+1,
+        updated_at=MAX(incident_sla_credit_policies.updated_at,excluded.updated_at),approved_by=NULL,approved_at=NULL\`).run(
+        record.id,record.ownerId,record.serviceKey,record.uptimeTarget===null?null:JSON.stringify(record.uptimeTarget),record.downtimeSource,
+        record.maintenanceExclusions===null?null:JSON.stringify(record.maintenanceExclusions),record.formula===null?null:JSON.stringify(record.formula),
+        record.creditCapMinor,record.currencyCode,record.creditDestination,record.createdAt,record.updatedAt);
+      const row=this.db.prepare('SELECT * FROM incident_sla_credit_policies WHERE owner_id=? AND service_key=?').get(record.ownerId,record.serviceKey) as SlaCreditPolicyRow|undefined;
+      if(!row)throw new Error('sla_credit_policy_upsert_failed');const saved=slaCreditPolicyRecord(row);
+      this.db.prepare('INSERT INTO incident_sla_credit_policy_events (id,policy_id,owner_id,service_key,event_type,actor_id,reason,payload_json,occurred_at) VALUES (?,?,?,?,?,?,?,?,?)')
+        .run(event.id,saved.id,event.ownerId,event.serviceKey,event.eventType,event.actorId,event.reason,JSON.stringify(event.payload),Math.max(event.occurredAt,saved.updatedAt));
+      return saved;
+    });
+  }
+  async approveSlaCreditPolicy(ownerId:string,serviceKey:string,adminId:string,approvedAt:number,event:SlaCreditPolicyEventDraft):Promise<SlaCreditPolicyRecord|null>{
+    return transaction(this.db,()=>{
+      const found=this.db.prepare('SELECT * FROM incident_sla_credit_policies WHERE owner_id=? AND service_key=?').get(ownerId,serviceKey) as SlaCreditPolicyRow|undefined;
+      if(!found)return null;const current=slaCreditPolicyRecord(found);
+      if(current.enabled||current.approvalStatus!=='pending'||current.uptimeTarget===null||current.downtimeSource===null||current.maintenanceExclusions===null||
+        current.formula===null||current.creditCapMinor===null||current.currencyCode===null||current.creditDestination===null)return null;
+      const at=Math.max(approvedAt,current.updatedAt);
+      const result=this.db.prepare(\"UPDATE incident_sla_credit_policies SET enabled=1,approval_status='approved',approved_by=?,approved_at=?,updated_at=? WHERE owner_id=? AND service_key=? AND enabled=0 AND approval_status='pending'\").run(adminId,at,at,ownerId,serviceKey);
+      if(result.changes!==1)return null;const row=this.db.prepare('SELECT * FROM incident_sla_credit_policies WHERE owner_id=? AND service_key=?').get(ownerId,serviceKey) as SlaCreditPolicyRow|undefined;
+      if(!row)throw new Error('sla_credit_policy_approval_lost');const saved=slaCreditPolicyRecord(row);
+      this.db.prepare('INSERT INTO incident_sla_credit_policy_events (id,policy_id,owner_id,service_key,event_type,actor_id,reason,payload_json,occurred_at) VALUES (?,?,?,?,?,?,?,?,?)')
+        .run(event.id,saved.id,event.ownerId,event.serviceKey,'approved',event.actorId,event.reason,JSON.stringify(event.payload),at);
+      return saved;
+    });
+  }
+  async listSlaCreditPolicyEvents(ownerId:string,serviceKey:string):Promise<SlaCreditPolicyEventRecord[]>{
+    const rows=this.db.prepare('SELECT * FROM incident_sla_credit_policy_events WHERE owner_id=? AND service_key=? ORDER BY event_sequence').all(ownerId,serviceKey) as unknown as SlaCreditPolicyEventRow[];
+    return rows.map(slaCreditPolicyEventRecord);
   }
 
 }

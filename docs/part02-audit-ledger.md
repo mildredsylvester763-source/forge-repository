@@ -1072,3 +1072,16 @@ This is the next 20-row batch in exact Part 02 order: OB-067 through OB-075 (nin
 
 The batch contains the correct 20 catalogue rows. OB-067, OB-068, OB-069, OB-074 and OB-075 are verified at the levels above. OB-065 has the requested nullable data contract but still needs a trusted monitor integration for a real detection metric. CG-009 has owner-scoped line search but lacks generated Q&A and automatic repository ingestion. OB-070–OB-073 and CG-001–CG-008/CG-010/CG-011 remain explicitly paused for the stated source, approval or engineering prerequisites. Do not mark batch 9 complete while any of those catalogue requirements remain partial/blocked. The next exact catalogue ID to resume is **CG-001** after the owner selects/authorizes source-control provider(s) and the repository ingestion/access model; until then, continue any independent work that can be implemented without pretending the graph foundation exists.
 
+
+
+### OB-063 configurable SLA credit policy foundation — verification checkpoint (2026-11-30)
+
+- Added migration v10 for SQLite and PostgreSQL and implemented in-memory, SQLite and PostgreSQL policy persistence. Values are nullable configuration data only: uptime target, downtime source, maintenance exclusions, formula AST, cap in minor units, currency and destination. No business value is seeded.
+- Added owner-scoped policy read under the Enterprise OB-063 gate and administrator-allowlisted draft/list/audit/approval endpoints. The existing FORGE_ADMIN_USERS allowlist remains empty by default, so administration fails closed until the owner supplies admin identities.
+- A new policy is disabled/pending. Any configuration update resets approval and disables it. Approval is atomic and requires every policy field to be explicitly configured. Configuration and approval events are written transactionally to an append-only event table.
+- Added a bounded integer formula-preview evaluator. It never posts credits; it refuses an unapproved/disabled policy, source mismatch, missing integer inputs, division by zero, fractional minor-unit results without an approved rounding rule, and negative output. The configured cap is applied before returning an explicitly non-posted preview.
+- The proposed next-invoice account-credit/no-cash destination is not a default and is not enforced; it remains a recommendation for later owner approval. No refund, cash, wallet, invoice or credit-ledger mutation occurs.
+- OB-065 remains as built: detectedAt and detectionSource remain null until a trustworthy monitoring event supplies source provenance and outage-start time.
+- OB-066 provider choices (generic webhook, email and Slack) and admin/security defaults remain proposed pending explicit approval. No provider adapter or credential flow was added.
+- Verification is pending CI for this checkpoint. The prior exact checkpoint remains commit 4acd716c9b6e7d3db063b2204d5470cb8b073822 with CI run 46287139962 green (typecheck and 1,087 tests: 1,086 passed, 1 skipped).
+- Next Part 02 item after the OB-067–OB-075 run is CG-001. The CG-001–CG-011 portion of batch nine remains unfinished; source-control provider and repository-access decisions are not inferred.

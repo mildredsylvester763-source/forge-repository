@@ -253,4 +253,45 @@ export const pgIncidentMigrations: readonly Migration[] = [{
         FOR EACH ROW EXECUTE FUNCTION incident_public_postmortem_guard_update();
     `
   }
+
+  ,{
+    version: 10,
+    name: 'configurable_sla_credit_policy_disabled_until_approval',
+    sql: \`
+      CREATE TABLE incident_sla_credit_policies (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        service_key TEXT NOT NULL CHECK (length(trim(service_key)) BETWEEN 1 AND 128),
+        enabled BOOLEAN NOT NULL DEFAULT FALSE,
+        approval_status TEXT NOT NULL DEFAULT 'pending' CHECK (approval_status IN ('pending','approved')),
+        uptime_target_json TEXT, downtime_source TEXT, maintenance_exclusions_json TEXT, formula_json TEXT,
+        credit_cap_minor BIGINT CHECK (credit_cap_minor IS NULL OR credit_cap_minor >= 0),
+        currency_code TEXT CHECK (currency_code IS NULL OR currency_code ~ '^[A-Z]{3}$'),
+        credit_destination TEXT, revision BIGINT NOT NULL DEFAULT 1 CHECK (revision > 0),
+        created_at BIGINT NOT NULL CHECK (created_at >= 0),
+        updated_at BIGINT NOT NULL CHECK (updated_at >= created_at),
+        approved_by TEXT, approved_at BIGINT,
+        UNIQUE(owner_id, service_key),
+        CHECK (
+          (enabled = FALSE AND approval_status = 'pending' AND approved_by IS NULL AND approved_at IS NULL) OR
+          (enabled = TRUE AND approval_status = 'approved' AND approved_by IS NOT NULL AND approved_at IS NOT NULL)
+        )
+      );
+      CREATE INDEX incident_sla_credit_policies_owner_idx ON incident_sla_credit_policies(owner_id, enabled, service_key);
+      CREATE TABLE incident_sla_credit_policy_events (
+        event_sequence BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY, id TEXT NOT NULL UNIQUE,
+        policy_id TEXT NOT NULL REFERENCES incident_sla_credit_policies(id) ON DELETE CASCADE,
+        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, service_key TEXT NOT NULL,
+        event_type TEXT NOT NULL CHECK (event_type IN ('configured','approved')),
+        actor_id TEXT NOT NULL, reason TEXT NOT NULL, payload_json TEXT NOT NULL,
+        occurred_at BIGINT NOT NULL CHECK (occurred_at >= 0)
+      );
+      CREATE INDEX incident_sla_credit_policy_events_owner_idx ON incident_sla_credit_policy_events(owner_id, service_key, event_sequence);
+      CREATE FUNCTION incident_sla_credit_policy_events_block_update() RETURNS trigger LANGUAGE plpgsql AS
+        'BEGIN RAISE EXCEPTION ''SLA credit policy events are append-only''; END;';
+      CREATE TRIGGER incident_sla_credit_policy_events_block_update_trigger BEFORE UPDATE ON incident_sla_credit_policy_events
+        FOR EACH ROW EXECUTE FUNCTION incident_sla_credit_policy_events_block_update();
+    \`
+  }
+
 ];

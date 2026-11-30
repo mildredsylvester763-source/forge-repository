@@ -268,5 +268,44 @@ export const incidentMigrations: readonly Migration[] = [{
         WHEN OLD.revoked_at IS NOT NULL OR NEW.revoked_at IS NULL OR NEW.revoked_at < OLD.published_at
         BEGIN SELECT RAISE(ABORT, 'public postmortem revocation is one-way'); END;
     `
+  },
+
+  {
+    version: 10,
+    name: 'configurable_sla_credit_policy_disabled_until_approval',
+    sql: \`
+      CREATE TABLE incident_sla_credit_policies (
+        id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        service_key TEXT NOT NULL CHECK (length(trim(service_key)) BETWEEN 1 AND 128),
+        enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)),
+        approval_status TEXT NOT NULL DEFAULT 'pending' CHECK (approval_status IN ('pending','approved')),
+        uptime_target_json TEXT, downtime_source TEXT, maintenance_exclusions_json TEXT, formula_json TEXT,
+        credit_cap_minor INTEGER CHECK (credit_cap_minor IS NULL OR credit_cap_minor >= 0),
+        currency_code TEXT CHECK (currency_code IS NULL OR currency_code GLOB '[A-Z][A-Z][A-Z]'),
+        credit_destination TEXT, revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+        created_at INTEGER NOT NULL CHECK (created_at >= 0),
+        updated_at INTEGER NOT NULL CHECK (updated_at >= created_at),
+        approved_by TEXT, approved_at INTEGER,
+        UNIQUE(owner_id, service_key),
+        CHECK (
+          (enabled = 0 AND approval_status = 'pending' AND approved_by IS NULL AND approved_at IS NULL) OR
+          (enabled = 1 AND approval_status = 'approved' AND approved_by IS NOT NULL AND approved_at IS NOT NULL)
+        )
+      ) STRICT;
+      CREATE INDEX incident_sla_credit_policies_owner_idx ON incident_sla_credit_policies(owner_id, enabled, service_key);
+      CREATE TABLE incident_sla_credit_policy_events (
+        event_sequence INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
+        policy_id TEXT NOT NULL REFERENCES incident_sla_credit_policies(id) ON DELETE CASCADE,
+        owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, service_key TEXT NOT NULL,
+        event_type TEXT NOT NULL CHECK (event_type IN ('configured','approved')),
+        actor_id TEXT NOT NULL, reason TEXT NOT NULL, payload_json TEXT NOT NULL,
+        occurred_at INTEGER NOT NULL CHECK (occurred_at >= 0)
+      ) STRICT;
+      CREATE INDEX incident_sla_credit_policy_events_owner_idx ON incident_sla_credit_policy_events(owner_id, service_key, event_sequence);
+      CREATE TRIGGER incident_sla_credit_policy_events_block_update BEFORE UPDATE ON incident_sla_credit_policy_events
+        BEGIN SELECT RAISE(ABORT, 'SLA credit policy events are append-only'); END;
+    \`
   }
+
 ];

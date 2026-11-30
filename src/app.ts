@@ -152,7 +152,7 @@ import {
 } from './modules/plans/index.ts';
 
 import { StatusPageService, InMemoryStatusPageStore, PostgresStatusPageStore, SqliteStatusPageStore, statusPageMigrations, statusPageRoutes, type StatusPageStore } from './modules/status-pages/index.ts';
-import { IncidentService, InMemoryIncidentStore, PostgresIncidentStore, SqliteIncidentStore, incidentMigrations, incidentRoutes, type IncidentStore } from './modules/incidents/index.ts';
+import { IncidentService, InMemoryIncidentStore, PostgresIncidentStore, SqliteIncidentStore, incidentMigrations, incidentRoutes, slaCreditPolicyRoutes, type IncidentStore } from './modules/incidents/index.ts';
 import { offlineSyncRoutes } from './modules/offline-sync/index.ts';
 import { InMemoryWorkspaceStore, PostgresWorkspaceStore, SqliteWorkspaceStore, workspaceMigrations, type WorkspaceStore } from './modules/workspaces/index.ts';
 import { deploymentRoutes } from './modules/deployments/index.ts';
@@ -576,6 +576,7 @@ export function buildApp(config: ForgeConfig, overrides: AppOverrides = {}): For
     ...trainingDataRoutes(trainingData, identity, config.cookie),
     ...statusPageRoutes(statusPages, identity, config.cookie),
     ...incidentRoutes(incidents, identity, config.cookie),
+    ...slaCreditPolicyRoutes(incidents, identity, config.cookie, config.plans.adminUsers, clock),
     ...plansRoutes(plans, identity, config.cookie, config.plans, new HmacPaymentProvider(config.plans.paymentWebhookSecret)),
   };
 

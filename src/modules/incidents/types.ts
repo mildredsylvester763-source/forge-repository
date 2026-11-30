@@ -1,3 +1,29 @@
+
+export type SlaCreditApprovalStatus = 'pending' | 'approved';
+export type SlaCreditFormulaNode =
+  | { readonly op: 'constant'; readonly value: number }
+  | { readonly op: 'input'; readonly name: string }
+  | { readonly op: 'negate'; readonly value: SlaCreditFormulaNode }
+  | { readonly op: 'add' | 'subtract' | 'multiply' | 'divide' | 'min' | 'max'; readonly left: SlaCreditFormulaNode; readonly right: SlaCreditFormulaNode };
+export interface SlaCreditPolicyRecord {
+  readonly id: string; readonly ownerId: string; readonly serviceKey: string;
+  readonly enabled: boolean; readonly approvalStatus: SlaCreditApprovalStatus;
+  readonly uptimeTarget: Readonly<Record<string, unknown>> | null;
+  readonly downtimeSource: string | null; readonly maintenanceExclusions: readonly unknown[] | null;
+  readonly formula: SlaCreditFormulaNode | null; readonly creditCapMinor: number | null;
+  readonly currencyCode: string | null; readonly creditDestination: string | null;
+  readonly revision: number; readonly createdAt: number; readonly updatedAt: number;
+  readonly approvedBy: string | null; readonly approvedAt: number | null;
+}
+export interface SlaCreditPolicyEventDraft {
+  readonly id: string; readonly ownerId: string; readonly serviceKey: string;
+  readonly eventType: 'configured' | 'approved'; readonly actorId: string; readonly reason: string;
+  readonly payload: Readonly<Record<string, unknown>>; readonly occurredAt: number;
+}
+export interface SlaCreditPolicyEventRecord extends SlaCreditPolicyEventDraft {
+  readonly policyId: string; readonly eventSequence: number;
+}
+
 export type IncidentOrigin = 'manual' | 'automatic';
 export type IncidentStatus = 'open' | 'acknowledged' | 'resolved';
 export type IncidentActorKind = 'user' | 'system';
