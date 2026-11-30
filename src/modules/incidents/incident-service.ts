@@ -111,6 +111,10 @@ export class IncidentService {
     const title = cleanText(input.title, 'title', 2, 160);
     const description = validDescription(input.description);
     const now = this.clock();
+    const detectedAt = input.detectedAt;
+    if (detectedAt !== undefined && (!Number.isSafeInteger(detectedAt) || detectedAt < 0 || detectedAt > now)) {
+      throw new AppError(400, 'incident_monitor_timestamp_invalid', 'detectedAt must be a non-negative Unix-millisecond timestamp no later than server time.');
+    }
     const incident: IncidentRecord = {
       id: randomUUID(), ownerId, title, description, origin: 'automatic', status: 'open',
       source, dedupeKey, createdBy: ownerId, createdAt: now, updatedAt: now,
@@ -118,7 +122,7 @@ export class IncidentService {
     const event: IncidentEventRecord = {
       id: randomUUID(), incidentId: incident.id, ownerId, eventType: 'incident.declared',
       actorKind: 'system', actorId: source, source, externalEventId: eventId,
-      payload: { source, signal, eventId, dedupeKey, title, description },
+      payload: { source, signal, eventId, dedupeKey, title, description, ...(detectedAt === undefined ? {} : { detectedAt }) },
       occurredAt: now, createdAt: now,
     };
     const preferences = await this.getAlertPreferences(ownerId);
@@ -155,7 +159,11 @@ export class IncidentService {
       const rows=(eventRowsByIncident.get(i.id)??[]).sort((a,b)=>a.occurredAt-b.occurredAt||a.createdAt-b.createdAt);
       const ack=rows.find(e=>e.eventType==='incident.acknowledged')?.occurredAt??null;
       const resolved=rows.find(e=>e.eventType==='incident.resolved')?.occurredAt??null;
-      return {incidentId:i.id,title:i.title,status:i.status,createdAt:i.createdAt,detectedAt:null,detectionSource:null,acknowledgedAt:ack,resolvedAt:resolved,timeToDetectMs:null,timeToDetectUnavailableReason:'source_outage_start_time_not_recorded',timeToAcknowledgeMs:ack===null?null:Math.max(0,ack-i.createdAt),timeToResolveMs:resolved===null?null:Math.max(0,resolved-i.createdAt),recurrenceCount:counts.get(fingerprintFor(i))??1};
+      const detection=rows.find(e=>e.eventType==='incident.declared'&&typeof e.payload.detectedAt==='number'&&Number.isSafeInteger(e.payload.detectedAt)&&e.payload.detectedAt<=e.createdAt);
+      const detectedAt=detection&&typeof detection.payload.detectedAt==='number'?detection.payload.detectedAt:null;
+      const detectionSource=detectedAt===null?null:detection?.source??null;
+      const timeToDetectMs=detectedAt===null?null:Math.max(0,(detection?.createdAt??i.createdAt)-detectedAt);
+      return {incidentId:i.id,title:i.title,status:i.status,createdAt:i.createdAt,detectedAt,detectionSource,acknowledgedAt:ack,resolvedAt:resolved,timeToDetectMs,timeToDetectUnavailableReason:detectedAt===null?'source_outage_start_time_not_recorded':null,timeToAcknowledgeMs:ack===null?null:Math.max(0,ack-i.createdAt),timeToResolveMs:resolved===null?null:Math.max(0,resolved-i.createdAt),recurrenceCount:counts.get(fingerprintFor(i))??1};
     });
     const avg=(values:readonly(number|null)[]):number|null=>{const v=values.filter((x):x is number=>x!==null);return v.length?Math.round(v.reduce((a,b)=>a+b,0)/v.length):null;};
     return {generatedAt:this.clock(),coverage:{incidentLimit:1000,incidentsTruncated:incidentRows.length>1000,eventLimit:5000,eventsTruncated:events.length>5000},incidentCount:metrics.length,acknowledgedCount:metrics.filter(x=>x.acknowledgedAt!==null).length,resolvedCount:metrics.filter(x=>x.resolvedAt!==null).length,recurrentIncidentCount:metrics.filter(x=>x.recurrenceCount>1).length,averageTimeToAcknowledgeMs:avg(metrics.map(x=>x.timeToAcknowledgeMs)),averageTimeToResolveMs:avg(metrics.map(x=>x.timeToResolveMs)),incidents:metrics};
