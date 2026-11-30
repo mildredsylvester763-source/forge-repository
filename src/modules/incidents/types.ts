@@ -71,7 +71,7 @@ export interface IncidentMobileActionResult {
   readonly changed: boolean;
   readonly availableActions: readonly IncidentMobileAction[];
 }
-export interface IncidentMetric { readonly incidentId:string; readonly title:string; readonly status:IncidentStatus; readonly createdAt:number; /** Source-reported outage start; null until a trusted monitor contract is integrated. */ readonly detectedAt:number|null; /** Authenticated monitor identity that supplied detectedAt; null while unconfigured. */ readonly detectionSource:string|null; readonly acknowledgedAt:number|null; readonly resolvedAt:number|null; readonly timeToDetectMs:null; readonly timeToDetectUnavailableReason:'source_outage_start_time_not_recorded'; readonly timeToAcknowledgeMs:number|null; readonly timeToResolveMs:number|null; readonly recurrenceCount:number; }
+export interface IncidentMetric { readonly incidentId:string; readonly title:string; readonly status:IncidentStatus; readonly createdAt:number; /** Source-reported outage start; null until a trusted monitor contract is integrated. */ readonly detectedAt:number|null; /** Authenticated monitor identity that supplied detectedAt; null while unconfigured. */ readonly detectionSource:string|null; readonly acknowledgedAt:number|null; readonly resolvedAt:number|null; readonly timeToDetectMs:number|null; readonly timeToDetectUnavailableReason:'source_outage_start_time_not_recorded'|null; readonly timeToAcknowledgeMs:number|null; readonly timeToResolveMs:number|null; readonly recurrenceCount:number; }
 export interface IncidentAnalyticsResult { readonly generatedAt:number; readonly coverage:{readonly incidentLimit:number;readonly incidentsTruncated:boolean;readonly eventLimit:number;readonly eventsTruncated:boolean}; readonly incidentCount:number; readonly acknowledgedCount:number; readonly resolvedCount:number; readonly recurrentIncidentCount:number; readonly averageTimeToAcknowledgeMs:number|null; readonly averageTimeToResolveMs:number|null; readonly incidents:readonly IncidentMetric[]; }
 export interface SimilarPastIncidentMatch {
   readonly id: string;
@@ -145,6 +145,14 @@ export interface IncidentAutoTrigger {
   readonly signal: string;
 }
 
+/** Tenant-bound machine credential for source-authenticated monitoring webhooks. */
+export interface IncidentMonitorSource {
+  readonly source: string;
+  readonly ownerId: string;
+  /** At least 32 random bytes; supplied only through secret configuration. */
+  readonly secret: Buffer;
+}
+
 export interface DeclareManualIncidentInput {
   readonly title: string;
   readonly description?: string;
@@ -157,6 +165,8 @@ export interface DeclareAutomaticIncidentInput {
   readonly dedupeKey?: string;
   readonly title: string;
   readonly description?: string;
+  /** Trusted monitor's source-reported outage start in Unix milliseconds. */
+  readonly detectedAt?: number;
 }
 
 
