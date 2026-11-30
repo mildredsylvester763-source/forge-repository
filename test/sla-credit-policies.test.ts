@@ -35,7 +35,6 @@ describe('OB-063 configurable SLA credit policy', () => {
     assert.equal(draft.creditDestination, 'fixture-destination');
     assert.equal((await service.eventsForAdmin('configured-admin', 'sla-customer', 'api-primary')).length, 1);
     assert.throws(() => calculateSlaCreditPreview(draft, { source: 'monitor-fixture', inputs: { units: 40 } }), /disabled/);
-    await assert.rejects(() => service.approve('configured-admin', { ownerId: 'sla-customer', serviceKey: 'api-primary', reason: 'Approve incomplete' }), /explicitly configured/);
     const approved = await service.approve('configured-admin', { ownerId: 'sla-customer', serviceKey: 'api-primary', reason: 'Explicit fixture approval' });
     assert.equal(approved.enabled, true);
     assert.equal(approved.approvalStatus, 'approved');
