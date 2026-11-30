@@ -15,3 +15,6 @@ export type { IncidentCustomerImpactEstimate } from './blast-radius.ts';
 
 export { defaultIncidentAlertPreferences, parseIncidentAlertPreferences, quietHoursEndAt } from './alert-controls.ts';
 export type { IncidentQuietHours, IncidentAlertPreferences, IncidentAlertCreateInput, IncidentAlertRecord, IncidentAlertMutationResult, IncidentAlertInboxItem, IncidentAlertInbox } from './alert-controls.ts';
+
+export { planIncidentNotifications, evaluateLegalNotice, evaluateVendorDependencyEvent, evaluateThirdPartyStatus, evaluateRecoveryEvidence } from './owner-configured-engines.ts';
+export type { IncidentDeliveryChannel, IncidentSeverity, IncidentDeliveryTarget, IncidentNotificationRule, IncidentNotificationPlanInput, PlannedIncidentDelivery, IncidentNotificationPlan, LegalNoticePolicy, LegalNoticeEvaluationInput, LegalNoticeEvaluation, VendorSignalDisposition, VendorDependencyBinding, VendorDependencyEvent, VendorDependencyEvaluation, CanonicalThirdPartyStatus, ThirdPartyStatusSource, ThirdPartyStatusSnapshot, ThirdPartyStatusEvaluation, RecoveryVerificationPolicy, RecoveryEvidence, RecoveryVerificationResult } from './owner-configured-engines.ts';
