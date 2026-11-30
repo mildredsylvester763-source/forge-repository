@@ -59,12 +59,16 @@ describe('scaleByBasisPoints', () => {
   });
 
   it('resolves exact halves to the even neighbour in half_even mode', () => {
+    // 1005 x 50% = 502.5 -> 502 (even); 1015 x 50% = 507.5 -> 508 (even); 1001 x 50% = 500.5 -> 500 (even)
     assert.deepEqual(scaleByBasisPoints(money(1_005, 'USD'), 5_000, 'half_even'), money(502, 'USD'));
     assert.deepEqual(scaleByBasisPoints(money(1_015, 'USD'), 5_000, 'half_even'), money(508, 'USD'));
+    assert.deepEqual(scaleByBasisPoints(money(1_001, 'USD'), 5_000, 'half_even'), money(500, 'USD'));
   });
 
   it('rounds above and below the half correctly in half_even mode', () => {
-    assert.deepEqual(scaleByBasisPoints(money(1_001, 'USD'), 5_000, 'half_even'), money(501, 'USD'));
+    // 1001 x 51% = 510.51 -> 511; 1001 x 49% = 490.49 -> 490; 999 x 40% = 399.6 -> 400
+    assert.deepEqual(scaleByBasisPoints(money(1_001, 'USD'), 5_100, 'half_even'), money(511, 'USD'));
+    assert.deepEqual(scaleByBasisPoints(money(1_001, 'USD'), 4_900, 'half_even'), money(490, 'USD'));
     assert.deepEqual(scaleByBasisPoints(money(999, 'USD'), 4_000, 'half_even'), money(400, 'USD'));
   });
 
