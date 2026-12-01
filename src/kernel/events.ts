@@ -51,9 +51,37 @@ export function computeHash(envelope: Omit<EventEnvelope, 'hash'>): string {
   return createHash('sha256').update(canonicalJson(envelope)).digest('hex');
 }
 
+const ACTOR_KINDS: readonly ActorKind[] = ['user', 'agent', 'service', 'system', 'anonymous'];
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
 export function validateDraft(draft: EventDraft): void {
-  if (!EVENT_TYPE.test(draft.type)) throw new TypeError(`invalid event type: ${draft.type}`);
-  if (!Number.isInteger(draft.version) || draft.version < 1) throw new TypeError('event version must be >= 1');
+  if (!isRecord(draft)) throw new TypeError('event draft must be an object');
+  if (typeof draft.type !== 'string' || !EVENT_TYPE.test(draft.type)) {
+    throw new TypeError(`invalid event type: ${String(draft.type)}`);
+  }
+  if (!Number.isSafeInteger(draft.version) || draft.version < 1) {
+    throw new TypeError('event version must be a positive safe integer');
+  }
+  if (!isRecord(draft.actor) || !ACTOR_KINDS.includes(draft.actor.kind as ActorKind)) {
+    throw new TypeError('event actor kind is invalid');
+  }
+  if (typeof draft.actor.id !== 'string') throw new TypeError('event actor id must be a string');
+  if (!isRecord(draft.subject)) throw new TypeError('event subject must be an object');
+  if (typeof draft.subject.type !== 'string' || typeof draft.subject.id !== 'string') {
+    throw new TypeError('event subject type and id must be strings');
+  }
+  if (!isRecord(draft.payload)) throw new TypeError('event payload must be a JSON object');
+  if (draft.correlationId !== undefined && typeof draft.correlationId !== 'string') {
+    throw new TypeError('event correlationId must be a string');
+  }
+  if (draft.causationId !== undefined && draft.causationId !== null && typeof draft.causationId !== 'string') {
+    throw new TypeError('event causationId must be a string or null');
+  }
 }
 
 export function freezeDeep<T>(value: T): T {
@@ -67,12 +95,19 @@ export function freezeDeep<T>(value: T): T {
 /** Pure: turns a draft into the next sealed event. Shared by every store so the hash rules cannot drift. */
 export function buildEnvelope(draft: EventDraft, prev: { seq: number; hash: string } | null, occurredAtMs: number): EventEnvelope {
   validateDraft(draft);
+  if (typeof occurredAtMs !== 'number' || !Number.isFinite(occurredAtMs)) {
+    throw new TypeError('event timestamp must be a finite millisecond value');
+  }
+  const occurredAt = new Date(occurredAtMs);
+  if (!Number.isFinite(occurredAt.getTime())) {
+    throw new TypeError('event timestamp is outside the supported date range');
+  }
   const body = {
     id: randomUUID(),
     seq: (prev?.seq ?? 0) + 1,
     type: draft.type,
     version: draft.version,
-    occurredAt: new Date(occurredAtMs).toISOString(),
+    occurredAt: occurredAt.toISOString(),
     actor: { kind: draft.actor.kind, id: draft.actor.id },
     subject: { type: draft.subject.type, id: draft.subject.id },
     payload: structuredClone(draft.payload) as Payload,
@@ -109,6 +144,69 @@ export function verifyChain(events: readonly EventEnvelope[]): VerifyReport {
   return { ok: true, count: events.length, headHash: prevHash };
 }
 
+/** A checkpoint read from a trusted store independent of the event database. */
+export interface EventChainAnchor {
+  readonly seq: number;
+  readonly hash: string;
+}
+
+export type AnchoredVerifyReport = VerifyReport | {
+  ok: false;
+  count: number;
+  reason:
+    | 'anchor_unavailable'
+    | 'anchor_invalid_sequence'
+    | 'anchor_invalid_hash'
+    | 'anchor_sequence_mismatch'
+    | 'anchor_hash_mismatch';
+  expectedSeq?: number;
+  actualSeq?: number;
+  expectedHash?: string;
+  actualHash?: string;
+};
+
+/**
+ * Requires the verified local head to equal the latest trusted external checkpoint.
+ * A stale checkpoint fails closed: it cannot prove that the newest event suffix is present.
+ */
+export function verifyChainAgainstAnchor(
+  report: VerifyReport,
+  anchor: EventChainAnchor | null,
+): AnchoredVerifyReport {
+  if (!report.ok) return report;
+  if (!isRecord(anchor)) {
+    return { ok: false, count: report.count, reason: 'anchor_unavailable' };
+  }
+
+  const seq = anchor.seq;
+  const hash = anchor.hash;
+  if (!Number.isSafeInteger(seq) || (seq as number) < 0) {
+    return { ok: false, count: report.count, reason: 'anchor_invalid_sequence' };
+  }
+  if (typeof hash !== 'string' || !/^[a-f0-9]{64}$/.test(hash)) {
+    return { ok: false, count: report.count, reason: 'anchor_invalid_hash' };
+  }
+  if (report.count !== seq) {
+    return {
+      ok: false,
+      count: report.count,
+      reason: 'anchor_sequence_mismatch',
+      expectedSeq: seq as number,
+      actualSeq: report.count,
+    };
+  }
+  if (report.headHash !== hash) {
+    return {
+      ok: false,
+      count: report.count,
+      reason: 'anchor_hash_mismatch',
+      expectedHash: hash,
+      actualHash: report.headHash,
+    };
+  }
+  return report;
+}
+
 export type EventHandler = (event: EventEnvelope) => Promise<void> | void;
 
 export interface EventStore {
@@ -120,7 +218,7 @@ export interface EventStore {
   subscribe(prefix: string, handler: EventHandler): () => void;
 }
 
-/** At-least-once, in-process delivery. A failing subscriber never blocks the writer or other subscribers. */
+/** Best-effort, in-process delivery. There is no durable queue or retry; a failing subscriber is logged and does not block other subscribers. */
 export class EventDispatcher {
   private readonly subscribers: Array<{ prefix: string; handler: EventHandler }> = [];
   private readonly logger: Logger;
@@ -160,17 +258,22 @@ export class InMemoryEventStore implements EventStore {
   private readonly log: EventEnvelope[] = [];
   private readonly dispatcher: EventDispatcher;
   private readonly clock: Clock;
+  private readonly outbox: { enqueue(event: EventEnvelope, now: number): Promise<void> | void } | null;
 
-  constructor(options: { clock: Clock; logger: Logger }) {
+  constructor(options: { clock: Clock; logger: Logger; outbox?: { enqueue(event: EventEnvelope, now: number): Promise<void> | void } }) {
     this.clock = options.clock;
     this.dispatcher = new EventDispatcher(options.logger);
+    this.outbox = options.outbox ?? null;
   }
 
   async append(draft: EventDraft): Promise<EventEnvelope> {
     // No awaits between reading the head and pushing: appends are atomic and strictly ordered.
     const prev = this.log[this.log.length - 1];
-    const envelope = buildEnvelope(draft, prev ? { seq: prev.seq, hash: prev.hash } : null, this.clock());
+    const nowMs = this.clock();
+    const envelope = buildEnvelope(draft, prev ? { seq: prev.seq, hash: prev.hash } : null, nowMs);
     this.log.push(envelope);
+    // CO-065: the outbox row is written with the event, so durable delivery can never lose it.
+    if (this.outbox) await this.outbox.enqueue(envelope, nowMs);
     this.dispatcher.notify(envelope);
     return envelope;
   }

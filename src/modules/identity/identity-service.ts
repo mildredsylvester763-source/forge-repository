@@ -5,6 +5,7 @@ import type { EventDraft, EventStore, Actor, Subject } from '../../kernel/events
 import type { Logger } from '../../kernel/logger.ts';
 import type { BreachChecker } from './breach-check.ts';
 import { normalizeEmail } from './email.ts';
+import { assessSignInAnomaly, type SignInAnomalyAssessment } from './identity-anomaly.ts';
 import { IDENTITY_EVENT_VERSION, IdentityEvents, type IdentityEventType } from './events.ts';
 import { evaluatePassword, normalizePassword } from './password-policy.ts';
 import type { PasswordHasher } from './password-hasher.ts';
@@ -12,6 +13,9 @@ import type { SessionService } from './sessions.ts';
 import type { LoginThrottle } from './throttle.ts';
 import type { IdentityUnitOfWork } from './unit-of-work.ts';
 import { EmailTakenError, type UserRecord, type UserStore } from './user-store.ts';
+import type { TrustedDeviceService } from './trusted-devices.ts';
+import type { TotpFactorService } from './totp-service.ts';
+import { TotpFactorError } from './totp-service.ts';
 
 export interface RequestMeta {
   ip: string;
@@ -39,6 +43,8 @@ export interface IdentityDeps {
   auditKey: Buffer;
   breachMode: 'fail-closed' | 'fail-open';
   checkBreachOnSignIn: boolean;
+  trustedDevices?: TrustedDeviceService;
+  totp?: TotpFactorService;
 }
 
 export interface SignInResult {
@@ -46,6 +52,65 @@ export interface SignInResult {
   sessionToken: string;
   sessionExpiresAt: number;
   passwordChangeRequired: boolean;
+}
+
+export interface PublicSession {
+  sessionId: string;
+  createdAt: string;
+  lastSeenAt: string;
+  expiresAt: string;
+  ip: string;
+  userAgent: string;
+  isCurrent: boolean;
+}
+
+export interface RevokeSessionResult {
+  revoked: boolean;
+  revokedCurrentSession: boolean;
+}
+
+export interface PublicTrustedDevice {
+  id: string;
+  label: string | null;
+  createdAt: string;
+  lastUsedAt: string | null;
+  expiresAt: string;
+}
+
+export interface TrustDeviceResult {
+  deviceId: string;
+  deviceToken: string;
+}
+
+export interface TrustDeviceInput {
+  label?: string | null;
+  password?: string;
+}
+
+export interface TotpEnrollmentInput {
+  displayName?: string;
+}
+
+export interface TotpEnrollmentResult {
+  secret: string;
+  provisioningUri: string;
+  expiresAt: string;
+}
+
+export interface TotpVerificationInput {
+  code: string;
+}
+
+export interface TotpVerificationResult {
+  verified: boolean;
+}
+
+export interface TotpDisableInput {
+  code: string;
+}
+
+export interface TotpDisableResult {
+  disabled: boolean;
 }
 
 export const toPublicUser = (u: UserRecord): PublicUser => ({
@@ -148,7 +213,7 @@ export class IdentityService {
     return toPublicUser(user);
   }
 
-  async signIn(input: { email: string; password: string }, meta: RequestMeta): Promise<SignInResult> {
+  async signIn(input: { email: string; password: string; deviceToken?: string }, meta: RequestMeta): Promise<SignInResult> {
     const anon: Actor = { kind: 'anonymous', id: meta.ip };
 
     const ipGate = this.d.throttle.checkIp('signin', meta.ip);
@@ -181,31 +246,79 @@ export class IdentityService {
       throw INVALID_CREDENTIALS();
     }
 
+    // Check if device is trusted for MFA bypass
+    let deviceTrusted = false;
+    if (this.d.trustedDevices && user && input.deviceToken) {
+      deviceTrusted = await this.d.trustedDevices.isTrusted(user.id, input.deviceToken);
+    }
+
+    // Check if user has MFA enabled
+    let mfaRequired = false;
+    if (this.d.totp) {
+      const totpStatus = await this.d.totp.status(user.id);
+      mfaRequired = totpStatus === 'active';
+    }
+
+    // If MFA is required and device is not trusted, require MFA
+    if (mfaRequired && !deviceTrusted) {
+      throw new AppError(403, 'mfa_required', 'Multi-factor authentication is required.');
+    }
+
     this.d.throttle.recordSuccess(fingerprint);
     const now = this.d.clock();
 
     let rehashed = false;
     let current = user;
-    if (this.d.hasher.needsRehash(user.passwordHash)) {
-      current = await this.d.users.update(user.id, { passwordHash: await this.d.hasher.hash(password) }, now);
-      rehashed = true;
-    }
+    const userUpdate = this.d.hasher.needsRehash(user.passwordHash)
+      ? { userId: user.id, patch: { passwordHash: await this.d.hasher.hash(password) }, now }
+      : undefined;
+    if (userUpdate) rehashed = true;
 
     let compromised = current.passwordCompromisedAt !== null;
     if (!compromised && this.d.checkBreachOnSignIn) {
       const breach = await this.d.breach.check(password);
       if (breach.status === 'breached') {
-        current = await this.d.users.update(current.id, { passwordCompromisedAt: now }, now);
-        compromised = true;
-        await this.emitBestEffort(IdentityEvents.PasswordCompromisedDetected, { kind: 'user', id: current.id }, { type: 'user', id: current.id }, { exposures: breach.count }, meta);
+        current = await this.d.uow.markPasswordCompromised({
+          userId: current.id,
+          now,
+          event: (marked) => this.draft(
+            IdentityEvents.PasswordCompromisedDetected,
+            { kind: 'user', id: marked.id },
+            { type: 'user', id: marked.id },
+            { exposures: breach.count },
+            meta,
+          ),
+        });
+        compromised = current.passwordCompromisedAt !== null;
+      } else if (breach.status === 'unavailable') {
+        // A breach-service outage must not block an otherwise valid sign-in, but it must be visible.
+        await this.emitBestEffort(
+          IdentityEvents.BreachCheckSkipped,
+          { kind: 'user', id: current.id },
+          { type: 'user', id: current.id },
+          { cause: breach.reason, stage: 'sign_in' },
+          meta,
+        );
       }
     }
 
+    // Use only the account's currently active sessions as a baseline. The detector is advisory
+    // and must never turn a telemetry-store outage into a sign-in outage.
+    let anomaly: SignInAnomalyAssessment = { baseline: 'none', signals: [] };
+    try {
+      const activeSessions = await this.d.sessions.listActiveForUser(current.id);
+      anomaly = assessSignInAnomaly({ ip: meta.ip, userAgent: meta.userAgent }, activeSessions);
+    } catch (err) {
+      anomaly = { baseline: 'insufficient_metadata', signals: [] };
+      this.d.logger.error('sign-in anomaly assessment unavailable', { err });
+    }
+
     // Session and "signed in" event are saved in one transaction: no session ever exists without its audit record.
-    const { token, session, revokeIdHashes } = await this.d.sessions.prepare(current.id, { ip: meta.ip, userAgent: meta.userAgent });
+    const { token, session, maxPerUser } = await this.d.sessions.prepare(current.id, { ip: meta.ip, userAgent: meta.userAgent });
     await this.d.uow.startSession({
       session,
-      revokeIdHashes,
+      maxPerUser,
+      ...(userUpdate ? { userUpdate } : {}),
       event: this.draft(
         IdentityEvents.SignInSucceeded,
         { kind: 'user', id: current.id },
@@ -215,14 +328,408 @@ export class IdentityService {
       ),
     });
 
+    if (anomaly.signals.length > 0) {
+      await this.emitBestEffort(
+        IdentityEvents.SignInAnomalyObserved,
+        { kind: 'user', id: current.id },
+        { type: 'user', id: current.id },
+        { baseline: anomaly.baseline, signals: anomaly.signals },
+        meta,
+      );
+    }
+
     return { user: toPublicUser(current), sessionToken: token, sessionExpiresAt: session.expiresAt, passwordChangeRequired: compromised };
   }
 
   async signOut(token: string | undefined, meta: RequestMeta): Promise<void> {
-    const record = await this.d.sessions.revoke(token, 'user_sign_out');
-    if (record) {
-      await this.emitBestEffort(IdentityEvents.SignedOut, { kind: 'user', id: record.userId }, { type: 'user', id: record.userId }, { sessionRef: record.idHash.slice(0, 12) }, meta);
+    const prepared = this.d.sessions.prepareRevoke(token);
+    if (!prepared) return;
+    await this.d.uow.endSession({
+      idHash: prepared.idHash,
+      now: prepared.now,
+      event: (session) => this.draft(
+        IdentityEvents.SignedOut,
+        { kind: 'user', id: session.userId },
+        { type: 'user', id: session.userId },
+        { sessionRef: session.idHash.slice(0, 12) },
+        meta,
+      ),
+    });
+  }
+
+  /** List active sessions for the authenticated account without exposing bearer tokens. */
+  async listSessions(token: string | undefined): Promise<PublicSession[]> {
+    const current = await this.d.sessions.validate(token);
+    if (!current) throw new AppError(401, 'unauthenticated', 'Sign in required.');
+    const owner = await this.d.users.findById(current.userId);
+    if (!owner || owner.status !== 'active') throw new AppError(401, 'unauthenticated', 'Sign in required.');
+
+    const sessions = await this.d.sessions.listActiveForUser(owner.id);
+    return sessions.map((session) => ({
+      sessionId: session.idHash,
+      createdAt: new Date(session.createdAt).toISOString(),
+      lastSeenAt: new Date(session.lastSeenAt).toISOString(),
+      expiresAt: new Date(session.expiresAt).toISOString(),
+      ip: session.ip,
+      userAgent: session.userAgent,
+      isCurrent: session.idHash === current.idHash,
+    }));
+  }
+
+  /** Revoke one session owned by the authenticated account; foreign IDs are indistinguishable from missing IDs. */
+  async revokeSession(token: string | undefined, sessionId: string, meta: RequestMeta): Promise<RevokeSessionResult> {
+    if (!/^[a-f0-9]{64}$/i.test(sessionId)) {
+      throw new AppError(400, 'invalid_session_id', 'A valid session ID is required.');
     }
+    const current = await this.d.sessions.validate(token);
+    if (!current) throw new AppError(401, 'unauthenticated', 'Sign in required.');
+    const owner = await this.d.users.findById(current.userId);
+    if (!owner || owner.status !== 'active') throw new AppError(401, 'unauthenticated', 'Sign in required.');
+
+    const target = await this.d.sessions.findActiveForUser(owner.id, sessionId.toLowerCase());
+    if (!target) throw new AppError(404, 'session_not_found', 'The session could not be found.');
+
+    const revoked = await this.d.uow.endSession({
+      idHash: target.idHash,
+      now: this.d.clock(),
+      reason: 'session_manager',
+      event: (session) => this.draft(
+        IdentityEvents.SessionRevoked,
+        { kind: 'user', id: owner.id },
+        { type: 'session', id: session.idHash.slice(0, 12) },
+        { sessionRef: session.idHash.slice(0, 12), reason: 'session_manager' },
+        meta,
+      ),
+    });
+
+    return {
+      revoked: revoked !== null,
+      revokedCurrentSession: revoked !== null && target.idHash === current.idHash,
+    };
+  }
+
+  /** Trust a device for future MFA bypass. Requires password verification. */
+  async trustDevice(token: string | undefined, input: TrustDeviceInput, meta: RequestMeta): Promise<TrustDeviceResult | null> {
+    if (!this.d.trustedDevices) {
+      throw new AppError(501, 'not_implemented', 'Trusted devices are not configured.');
+    }
+
+    const current = await this.d.sessions.validate(token);
+    if (!current) throw new AppError(401, 'unauthenticated', 'Sign in required.');
+    const owner = await this.d.users.findById(current.userId);
+    if (!owner || owner.status !== 'active') throw new AppError(401, 'unauthenticated', 'Sign in required.');
+
+    // Require password verification before trusting a device
+    if (input.password) {
+      const passwordOk = await this.d.hasher.verify(input.password, owner.passwordHash);
+      if (!passwordOk) {
+        await this.emitBestEffort(
+          IdentityEvents.DeviceTrustFailed,
+          { kind: 'user', id: owner.id },
+          { type: 'user', id: owner.id },
+          { reason: 'bad_password' },
+          meta,
+        );
+        throw new AppError(401, 'invalid_credentials', 'Invalid password.');
+      }
+    } else {
+      // If no password provided, require MFA to be enabled and verified
+      // This will be implemented when MFA integration is added
+      throw new AppError(400, 'password_required', 'Password is required to trust a device.');
+    }
+
+    const now = this.d.clock();
+    const result = await this.d.trustedDevices.trustDevice(owner.id, input.label ?? null, now);
+    if (!result) {
+      throw new AppError(429, 'device_limit_reached', 'Maximum number of trusted devices reached.');
+    }
+
+    await this.emitBestEffort(
+      IdentityEvents.DeviceTrusted,
+      { kind: 'user', id: owner.id },
+      { type: 'device', id: result.deviceId },
+      { label: input.label ?? null },
+      meta,
+    );
+
+    return result;
+  }
+
+  /** List all trusted devices for the authenticated account. */
+  async listTrustedDevices(token: string | undefined): Promise<PublicTrustedDevice[]> {
+    if (!this.d.trustedDevices) {
+      throw new AppError(501, 'not_implemented', 'Trusted devices are not configured.');
+    }
+
+    const current = await this.d.sessions.validate(token);
+    if (!current) throw new AppError(401, 'unauthenticated', 'Sign in required.');
+    const owner = await this.d.users.findById(current.userId);
+    if (!owner || owner.status !== 'active') throw new AppError(401, 'unauthenticated', 'Sign in required.');
+
+    const devices = await this.d.trustedDevices.listDevices(owner.id);
+    return devices.map((device) => ({
+      id: device.id,
+      label: device.label,
+      createdAt: new Date(device.createdAt).toISOString(),
+      lastUsedAt: device.lastUsedAt ? new Date(device.lastUsedAt).toISOString() : null,
+      expiresAt: new Date(device.expiresAt).toISOString(),
+    }));
+  }
+
+  /** Revoke a trusted device. */
+  async revokeTrustedDevice(token: string | undefined, deviceId: string): Promise<boolean> {
+    if (!this.d.trustedDevices) {
+      throw new AppError(501, 'not_implemented', 'Trusted devices are not configured.');
+    }
+
+    const current = await this.d.sessions.validate(token);
+    if (!current) throw new AppError(401, 'unauthenticated', 'Sign in required.');
+    const owner = await this.d.users.findById(current.userId);
+    if (!owner || owner.status !== 'active') throw new AppError(401, 'unauthenticated', 'Sign in required.');
+
+    return this.d.trustedDevices.revokeDevice(owner.id, deviceId);
+  }
+
+  /** Check if a device token is trusted for the given user. */
+  async isDeviceTrusted(userId: string, deviceToken: string): Promise<boolean> {
+    if (!this.d.trustedDevices) return false;
+    return this.d.trustedDevices.isTrusted(userId, deviceToken);
+  }
+
+  /** Complete a passkey-authenticated sign-in without running password-only checks. */
+  async signInWithPasskey(userId: string, meta: RequestMeta): Promise<SignInResult> {
+    const anon: Actor = { kind: 'anonymous', id: meta.ip };
+    const ipGate = this.d.throttle.checkIp('signin', meta.ip);
+    if (!ipGate.allowed) {
+      await this.emitBestEffort(IdentityEvents.SignInThrottled, anon, { type: 'ip', id: meta.ip }, { scope: 'ip' }, meta);
+      throw tooManyAttempts(ipGate.retryAfterMs);
+    }
+
+    const fingerprint = this.fingerprint('passkey:' + userId);
+    const subject: Subject = { type: 'account_fingerprint', id: fingerprint };
+    const lock = this.d.throttle.checkAccount(fingerprint);
+    if (lock.locked) {
+      await this.emitBestEffort(IdentityEvents.SignInThrottled, anon, subject, { scope: 'account' }, meta);
+      throw tooManyAttempts(lock.retryAfterMs);
+    }
+
+    const user = await this.d.users.findById(userId);
+    if (!user || user.status !== 'active') {
+      this.d.throttle.recordFailure(fingerprint);
+      await this.emitBestEffort(IdentityEvents.SignInFailed, anon, subject, { reason: 'invalid_passkey_account' }, meta);
+      throw INVALID_CREDENTIALS();
+    }
+    this.d.throttle.recordSuccess(fingerprint);
+
+    let anomaly: SignInAnomalyAssessment = { baseline: 'none', signals: [] };
+    try {
+      const activeSessions = await this.d.sessions.listActiveForUser(user.id);
+      anomaly = assessSignInAnomaly({ ip: meta.ip, userAgent: meta.userAgent }, activeSessions);
+    } catch (err) {
+      anomaly = { baseline: 'insufficient_metadata', signals: [] };
+      this.d.logger.error('passkey sign-in anomaly assessment unavailable', { err });
+    }
+
+    const { token, session, maxPerUser } = await this.d.sessions.prepare(user.id, { ip: meta.ip, userAgent: meta.userAgent });
+    const passwordChangeRequired = user.passwordCompromisedAt !== null;
+    await this.d.uow.startSession({
+      session,
+      maxPerUser,
+      event: this.draft(
+        IdentityEvents.SignInSucceeded,
+        { kind: 'user', id: user.id },
+        { type: 'user', id: user.id },
+        { sessionRef: session.idHash.slice(0, 12), rehashed: false, passwordChangeRequired, authenticationMethod: 'passkey' },
+        meta,
+      ),
+    });
+
+    if (anomaly.signals.length > 0) {
+      await this.emitBestEffort(
+        IdentityEvents.SignInAnomalyObserved,
+        { kind: 'user', id: user.id },
+        { type: 'user', id: user.id },
+        { baseline: anomaly.baseline, signals: anomaly.signals },
+        meta,
+      );
+    }
+
+    return { user: toPublicUser(user), sessionToken: token, sessionExpiresAt: session.expiresAt, passwordChangeRequired };
+  }
+
+  /** Begin TOTP enrollment for the authenticated account. */
+  async beginTotpEnrollment(token: string | undefined, input: TotpEnrollmentInput, meta: RequestMeta): Promise<TotpEnrollmentResult> {
+    if (!this.d.totp) {
+      throw new AppError(501, 'not_implemented', 'TOTP is not configured.');
+    }
+
+    const current = await this.d.sessions.validate(token);
+    if (!current) throw new AppError(401, 'unauthenticated', 'Sign in required.');
+    const owner = await this.d.users.findById(current.userId);
+    if (!owner || owner.status !== 'active') throw new AppError(401, 'unauthenticated', 'Sign in required.');
+
+    // Use display name for authenticator app label instead of user ID
+    const displayName = input.displayName ?? owner.displayName ?? owner.email.split('@')[0] ?? owner.id;
+
+    const result = await this.d.totp.beginEnrollment(owner.id, displayName);
+    await this.emitBestEffort(
+      IdentityEvents.TotpEnrollmentStarted,
+      { kind: 'user', id: owner.id },
+      { type: 'user', id: owner.id },
+      {},
+      meta,
+    );
+
+    return {
+      secret: result.secret,
+      provisioningUri: result.provisioningUri,
+      expiresAt: result.expiresAt,
+    };
+  }
+
+  /** Confirm TOTP enrollment with a code. */
+  async confirmTotpEnrollment(token: string | undefined, input: TotpVerificationInput, meta: RequestMeta): Promise<TotpVerificationResult> {
+    if (!this.d.totp) {
+      throw new AppError(501, 'not_implemented', 'TOTP is not configured.');
+    }
+
+    const current = await this.d.sessions.validate(token);
+    if (!current) throw new AppError(401, 'unauthenticated', 'Sign in required.');
+    const owner = await this.d.users.findById(current.userId);
+    if (!owner || owner.status !== 'active') throw new AppError(401, 'unauthenticated', 'Sign in required.');
+
+    try {
+      const verified = await this.d.totp.confirmEnrollment(owner.id, input.code);
+      if (verified) {
+        await this.emitBestEffort(
+          IdentityEvents.TotpEnrollmentConfirmed,
+          { kind: 'user', id: owner.id },
+          { type: 'user', id: owner.id },
+          {},
+          meta,
+        );
+      }
+      return { verified };
+    } catch (err) {
+      if (err instanceof TotpFactorError && err.code === 'too_many_attempts') {
+        await this.emitBestEffort(
+          IdentityEvents.TotpThrottled,
+          { kind: 'user', id: owner.id },
+          { type: 'user', id: owner.id },
+          { retryAfterMs: err.message.match(/\d+/)?.[0] ?? '0' },
+          meta,
+        );
+      }
+      throw err;
+    }
+  }
+
+  /** Cancel TOTP enrollment. */
+  async cancelTotpEnrollment(token: string | undefined, meta: RequestMeta): Promise<boolean> {
+    if (!this.d.totp) {
+      throw new AppError(501, 'not_implemented', 'TOTP is not configured.');
+    }
+
+    const current = await this.d.sessions.validate(token);
+    if (!current) throw new AppError(401, 'unauthenticated', 'Sign in required.');
+    const owner = await this.d.users.findById(current.userId);
+    if (!owner || owner.status !== 'active') throw new AppError(401, 'unauthenticated', 'Sign in required.');
+
+    const cancelled = await this.d.totp.cancelEnrollment(owner.id);
+    if (cancelled) {
+      await this.emitBestEffort(
+        IdentityEvents.TotpEnrollmentCancelled,
+        { kind: 'user', id: owner.id },
+        { type: 'user', id: owner.id },
+        {},
+        meta,
+      );
+    }
+    return cancelled;
+  }
+
+  /** Verify a TOTP code. */
+  async verifyTotpCode(token: string | undefined, input: TotpVerificationInput, meta: RequestMeta): Promise<TotpVerificationResult> {
+    if (!this.d.totp) {
+      throw new AppError(501, 'not_implemented', 'TOTP is not configured.');
+    }
+
+    const current = await this.d.sessions.validate(token);
+    if (!current) throw new AppError(401, 'unauthenticated', 'Sign in required.');
+    const owner = await this.d.users.findById(current.userId);
+    if (!owner || owner.status !== 'active') throw new AppError(401, 'unauthenticated', 'Sign in required.');
+
+    try {
+      const verified = await this.d.totp.verifyAndConsume(owner.id, input.code);
+      if (verified) {
+        await this.emitBestEffort(
+          IdentityEvents.TotpVerificationSucceeded,
+          { kind: 'user', id: owner.id },
+          { type: 'user', id: owner.id },
+          {},
+          meta,
+        );
+      } else {
+        await this.emitBestEffort(
+          IdentityEvents.TotpVerificationFailed,
+          { kind: 'user', id: owner.id },
+          { type: 'user', id: owner.id },
+          { reason: 'invalid_code' },
+          meta,
+        );
+      }
+      return { verified };
+    } catch (err) {
+      if (err instanceof TotpFactorError && err.code === 'too_many_attempts') {
+        await this.emitBestEffort(
+          IdentityEvents.TotpThrottled,
+          { kind: 'user', id: owner.id },
+          { type: 'user', id: owner.id },
+          { retryAfterMs: err.message.match(/\d+/)?.[0] ?? '0' },
+          meta,
+        );
+      }
+      throw err;
+    }
+  }
+
+  /** Disable TOTP for the authenticated account. */
+  async disableTotp(token: string | undefined, input: TotpDisableInput, meta: RequestMeta): Promise<TotpDisableResult> {
+    if (!this.d.totp) {
+      throw new AppError(501, 'not_implemented', 'TOTP is not configured.');
+    }
+
+    const current = await this.d.sessions.validate(token);
+    if (!current) throw new AppError(401, 'unauthenticated', 'Sign in required.');
+    const owner = await this.d.users.findById(current.userId);
+    if (!owner || owner.status !== 'active') throw new AppError(401, 'unauthenticated', 'Sign in required.');
+
+    const disabled = await this.d.totp.disable(owner.id, input.code);
+    if (disabled) {
+      await this.emitBestEffort(
+        IdentityEvents.TotpDisabled,
+        { kind: 'user', id: owner.id },
+        { type: 'user', id: owner.id },
+        {},
+        meta,
+      );
+    }
+    return { disabled };
+  }
+
+  /** Get TOTP status for the authenticated account. */
+  async getTotpStatus(token: string | undefined): Promise<{ status: 'disabled' | 'pending' | 'active' }> {
+    if (!this.d.totp) {
+      throw new AppError(501, 'not_implemented', 'TOTP is not configured.');
+    }
+
+    const current = await this.d.sessions.validate(token);
+    if (!current) throw new AppError(401, 'unauthenticated', 'Sign in required.');
+    const owner = await this.d.users.findById(current.userId);
+    if (!owner || owner.status !== 'active') throw new AppError(401, 'unauthenticated', 'Sign in required.');
+
+    const status = await this.d.totp.status(owner.id);
+    return { status };
   }
 
   /** Server-side session check used by every protected route (CO-030). Returns null for any failure. */
@@ -234,3 +741,6 @@ export class IdentityService {
     return { user: toPublicUser(user), sessionExpiresAt: session.expiresAt };
   }
 }
+
+export { TotpFactorService, TotpFactorError } from './totp-service.ts';
+export type { TotpEnrollmentStart } from './totp-service.ts';

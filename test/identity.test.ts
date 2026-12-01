@@ -85,6 +85,36 @@ describe('sign-in, session and sign-out', () => {
     assert.equal((await h.get('/v1/auth/me', { cookie })).status, 401);
   });
 
+  it('rolls back sign-out when its audit event cannot be committed', { skip: process.env.FORGE_TEST_STORAGE === 'postgres' ? 'SQLite trigger injection does not apply to the PostgreSQL run; CO-065 covers the PostgreSQL rollback' : false }, async () => {
+    const sqlite = await startHarness({ FORGE_DATABASE_PATH: ':memory:' });
+    try {
+      const created = await sqlite.post('/v1/auth/register', { email: 'atomic-signout@example.com', password: GOOD_PASSWORD });
+      assert.equal(created.status, 201);
+      const signedIn = await sqlite.post('/v1/auth/sign-in', { email: 'atomic-signout@example.com', password: GOOD_PASSWORD });
+      assert.equal(signedIn.status, 200);
+      const cookie = sessionCookie(signedIn);
+      const db = sqlite.app.db;
+      assert.ok(db, 'SQLite database should be active for this test');
+
+      db.exec(`CREATE TRIGGER fail_sign_out_audit BEFORE INSERT ON events
+        WHEN NEW.type = 'identity.sign_out.completed'
+        BEGIN SELECT RAISE(ABORT, 'injected audit failure'); END;`);
+      const failed = await sqlite.post('/v1/auth/sign-out', {}, { cookie });
+      assert.equal(failed.status, 500);
+      assert.equal((await sqlite.get('/v1/auth/me', { cookie })).status, 200, 'session revocation must roll back with the failed event');
+      assert.equal((await sqlite.app.events.readFrom(1, 100)).filter((e) => e.type === 'identity.sign_out.completed').length, 0);
+
+      db.exec('DROP TRIGGER fail_sign_out_audit');
+      const signedOut = await sqlite.post('/v1/auth/sign-out', {}, { cookie });
+      assert.equal(signedOut.status, 204);
+      assert.equal((await sqlite.get('/v1/auth/me', { cookie })).status, 401);
+      assert.equal((await sqlite.post('/v1/auth/sign-out', {}, { cookie })).status, 204, 'repeat sign-out should be idempotent');
+      assert.equal((await sqlite.app.events.readFrom(1, 100)).filter((e) => e.type === 'identity.sign_out.completed').length, 1);
+    } finally {
+      await sqlite.close();
+    }
+  });
+
   it('gives the same answer for an unknown account and a wrong password', async () => {
     const { address } = await register();
     const wrong = await h.post('/v1/auth/sign-in', { email: address, password: 'definitely-wrong-password' });
@@ -161,6 +191,28 @@ describe('sign-in, session and sign-out', () => {
       await strict.close();
     }
   });
+
+  it('records an unavailable sign-in breach recheck without blocking authentication', async () => {
+    const strict = await startHarness({ FORGE_BREACH_ON_SIGN_IN: 'true' });
+    try {
+      const password = 'breach-service-blackout-login-42';
+      const registered = await strict.post('/v1/auth/register', { email: 'outage@example.com', password });
+      assert.equal(registered.status, 201, `register must succeed before the outage is simulated (got ${registered.status})`);
+      strict.breach.mode = 'unavailable';
+
+      const result = await strict.post('/v1/auth/sign-in', { email: 'outage@example.com', password });
+      assert.equal(result.status, 200, 'a breach-service outage must not block sign-in');
+
+      const events = await strict.app.events.readFrom(1, 100);
+      assert.ok(events.some((event) =>
+        event.type === 'identity.password.breach_check_skipped' &&
+        (event.payload as Record<string, unknown>).stage === 'sign_in'
+      ));
+    } finally {
+      await strict.close();
+    }
+  });
+
 });
 
 describe('brute-force protection', () => {

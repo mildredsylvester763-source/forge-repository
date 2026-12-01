@@ -84,24 +84,29 @@ export class SqliteUserStore implements UserStore {
     return row ? toUser(row) : null;
   }
 
-  async findById(id: string): Promise<UserRecord | null> {
+  findByIdSync(id: string): UserRecord | null {
     const row = this.byId.get(id) as unknown as UserRow | undefined;
     return row ? toUser(row) : null;
+  }
+
+  async findById(id: string): Promise<UserRecord | null> {
+    return this.findByIdSync(id);
   }
 
   async create(user: NewUser): Promise<UserRecord> {
     return transaction(this.db, () => this.createSync(user));
   }
 
+  updateSync(id: string, patch: UserPatch, now: number): UserRecord {
+    const current = this.findByIdSync(id);
+    if (!current) throw new Error('user not found');
+    const next: UserRecord = { ...current, ...patch, updatedAt: now, version: current.version + 1 };
+    this.updateUser.run(next.displayName, next.passwordHash, next.status, next.passwordCompromisedAt, next.updatedAt, next.version, id);
+    return next;
+  }
+
   async update(id: string, patch: UserPatch, now: number): Promise<UserRecord> {
-    return transaction(this.db, () => {
-      const row = this.byId.get(id) as unknown as UserRow | undefined;
-      if (!row) throw new Error('user not found');
-      const current = toUser(row);
-      const next: UserRecord = { ...current, ...patch, updatedAt: now, version: current.version + 1 };
-      this.updateUser.run(next.displayName, next.passwordHash, next.status, next.passwordCompromisedAt, next.updatedAt, next.version, id);
-      return next;
-    });
+    return transaction(this.db, () => this.updateSync(id, patch, now));
   }
 }
 
@@ -146,7 +151,7 @@ export class SqliteSessionStore implements SessionStore {
       `INSERT INTO sessions (id_hash, user_id, created_at, last_seen_at, expires_at, ip, user_agent, revoked_at, revoked_reason)
        VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL)`,
     );
-    this.touchStmt = db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id_hash = ?');
+    this.touchStmt = db.prepare('UPDATE sessions SET last_seen_at = ? WHERE id_hash = ? AND revoked_at IS NULL AND expires_at > ?');
     this.revokeStmt = db.prepare('UPDATE sessions SET revoked_at = ?, revoked_reason = ? WHERE id_hash = ? AND revoked_at IS NULL');
     this.revokeAll = db.prepare('UPDATE sessions SET revoked_at = ?, revoked_reason = ? WHERE user_id = ? AND revoked_at IS NULL');
     this.active = db.prepare('SELECT * FROM sessions WHERE user_id = ? AND revoked_at IS NULL AND expires_at > ?');
@@ -165,13 +170,18 @@ export class SqliteSessionStore implements SessionStore {
     this.insertSync(record);
   }
 
-  async findByHash(idHash: string): Promise<SessionRecord | null> {
+  findByHashSync(idHash: string): SessionRecord | null {
     const row = this.find.get(idHash) as unknown as SessionRow | undefined;
     return row ? toSession(row) : null;
   }
 
+  async findByHash(idHash: string): Promise<SessionRecord | null> {
+    return this.findByHashSync(idHash);
+  }
+
   async touch(idHash: string, now: number): Promise<SessionRecord | null> {
-    this.touchStmt.run(now, idHash);
+    const updated = this.touchStmt.run(now, idHash, now);
+    if (Number(updated.changes) !== 1) return null;
     return this.findByHash(idHash);
   }
 
@@ -183,9 +193,13 @@ export class SqliteSessionStore implements SessionStore {
     return Number(this.revokeAll.run(now, reason, userId).changes);
   }
 
-  async listActiveByUser(userId: string, now: number): Promise<SessionRecord[]> {
+  listActiveByUserSync(userId: string, now: number): SessionRecord[] {
     this.purge.run(userId, now - DAY_MS); // long-dead sessions are deleted so the table cannot grow forever
     return (this.active.all(userId, now) as unknown as SessionRow[]).map(toSession);
+  }
+
+  async listActiveByUser(userId: string, now: number): Promise<SessionRecord[]> {
+    return this.listActiveByUserSync(userId, now);
   }
 }
 
@@ -213,13 +227,55 @@ export class SqliteIdentityUnitOfWork implements IdentityUnitOfWork {
     return created;
   }
 
-  async startSession(args: { session: SessionRecord; revokeIdHashes: readonly string[]; event: EventDraft }): Promise<void> {
+  async startSession(args: {
+    session: SessionRecord;
+    maxPerUser: number;
+    event: EventDraft;
+    userUpdate?: { userId: string; patch: UserPatch; now: number };
+  }): Promise<void> {
+    if (!Number.isSafeInteger(args.maxPerUser) || args.maxPerUser < 1) {
+      throw new Error('maxPerUser must be a positive safe integer');
+    }
+    if (args.userUpdate && args.userUpdate.userId !== args.session.userId) {
+      throw new Error('session user update must target the session user');
+    }
     const committed = transaction(this.db, () => {
-      this.sessions.insertSync(args.session);
+      if (!this.users.findByIdSync(args.session.userId)) throw new Error('user not found');
+      if (args.userUpdate) this.users.updateSync(args.userUpdate.userId, args.userUpdate.patch, args.userUpdate.now);
       const now = this.clock();
-      for (const idHash of args.revokeIdHashes) this.sessions.revokeSync(idHash, 'session_limit', now);
+      const active = this.sessions.listActiveByUserSync(args.session.userId, now);
+      const surplus = [...active]
+        .sort((a, b) => a.lastSeenAt - b.lastSeenAt || a.createdAt - b.createdAt || a.idHash.localeCompare(b.idHash))
+        .slice(0, Math.max(0, active.length - args.maxPerUser + 1));
+      this.sessions.insertSync(args.session);
+      for (const previous of surplus) this.sessions.revokeSync(previous.idHash, 'session_limit', now);
       return this.events.appendSync(args.event);
     });
     this.events.notify(committed);
+  }
+
+  async endSession(args: { idHash: string; now: number; reason?: 'user_sign_out' | 'session_manager'; event: (session: SessionRecord) => EventDraft }): Promise<SessionRecord | null> {
+    const result = transaction(this.db, () => {
+      const current = this.sessions.findByHashSync(args.idHash);
+      if (!current || current.revokedAt !== null) return { session: null, committed: null };
+      const reason = args.reason ?? 'user_sign_out';
+      this.sessions.revokeSync(args.idHash, reason, args.now);
+      const revoked: SessionRecord = { ...current, revokedAt: args.now, revokedReason: reason };
+      return { session: revoked, committed: this.events.appendSync(args.event(revoked)) };
+    });
+    if (result.committed) this.events.notify(result.committed);
+    return result.session;
+  }
+
+  async markPasswordCompromised(args: { userId: string; now: number; event: (user: UserRecord) => EventDraft }): Promise<UserRecord> {
+    const result = transaction(this.db, () => {
+      const current = this.users.findByIdSync(args.userId);
+      if (!current) throw new Error('user not found');
+      if (current.passwordCompromisedAt !== null) return { user: current, committed: null };
+      const user = this.users.updateSync(args.userId, { passwordCompromisedAt: args.now }, args.now);
+      return { user, committed: this.events.appendSync(args.event(user)) };
+    });
+    if (result.committed) this.events.notify(result.committed);
+    return result.user;
   }
 }

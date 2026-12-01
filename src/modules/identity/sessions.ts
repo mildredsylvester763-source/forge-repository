@@ -48,7 +48,7 @@ export class InMemorySessionStore implements SessionStore {
 
   async touch(idHash: string, now: number): Promise<SessionRecord | null> {
     const current = this.records.get(idHash);
-    if (!current) return null;
+    if (!current || current.revokedAt !== null || current.expiresAt <= now) return null;
     const next = { ...current, lastSeenAt: now };
     this.records.set(idHash, next);
     return next;
@@ -62,11 +62,13 @@ export class InMemorySessionStore implements SessionStore {
   }
 
   async revokeAllForUser(userId: string, reason: string, now: number): Promise<number> {
+    const idHashes = this.byUser.get(userId);
+    if (!idHashes) return 0;
     let count = 0;
-    for (const idHash of this.byUser.get(userId) ?? []) {
+    for (const idHash of [...idHashes]) {
       const rec = this.records.get(idHash);
       if (rec && rec.revokedAt === null) {
-        await this.revoke(idHash, reason, now);
+        this.records.set(idHash, { ...rec, revokedAt: now, revokedReason: reason });
         count += 1;
       }
     }
@@ -117,21 +119,17 @@ export class SessionService {
   }
 
   /**
-   * Builds a new session and says which older ones must be retired to respect the per-user cap.
-   * Nothing is saved here: the identity unit of work saves the session together with its audit event.
+   * Builds a new session and passes the configured cap to the identity unit of work.
+   * Nothing is saved or counted here: active-session selection and retirement happen inside
+   * the same transaction that persists the session and its audit event.
    */
   async prepare(
     userId: string,
     meta: { ip: string; userAgent: string },
-  ): Promise<{ token: string; session: SessionRecord; revokeIdHashes: string[] }> {
+  ): Promise<{ token: string; session: SessionRecord; maxPerUser: number }> {
     const now = this.clock();
-    const active = await this.store.listActiveByUser(userId, now);
-    const revokeIdHashes: string[] = [];
-    if (active.length >= this.config.maxPerUser) {
-      const surplus = [...active].sort((a, b) => a.lastSeenAt - b.lastSeenAt).slice(0, active.length - this.config.maxPerUser + 1);
-      revokeIdHashes.push(...surplus.map((x) => x.idHash));
-    }
-    // A fresh token on every sign-in: session fixation is impossible by construction.
+    // The unit of work enforces the cap inside the same transaction as session and event creation.
+    // Reading the active-session list here would be stale under concurrent sign-ins.
     const token = randomBytes(32).toString('base64url');
     const session: SessionRecord = {
       idHash: hashSessionToken(token),
@@ -140,11 +138,11 @@ export class SessionService {
       lastSeenAt: now,
       expiresAt: now + this.config.absoluteTimeoutMs,
       ip: meta.ip,
-      userAgent: meta.userAgent,
+      userAgent: meta.userAgent || 'unknown',
       revokedAt: null,
       revokedReason: null,
     };
-    return { token, session, revokeIdHashes };
+    return { token, session, maxPerUser: this.config.maxPerUser };
   }
 
   async validate(token: string | undefined): Promise<SessionRecord | null> {
@@ -155,17 +153,47 @@ export class SessionService {
     const now = this.clock();
     if (record.revokedAt !== null) return null;
     if (now >= record.expiresAt) return null;
-    if (now - record.lastSeenAt >= this.config.idleTimeoutMs) return null;
-    if (now - record.lastSeenAt > TOUCH_INTERVAL_MS) record = (await this.store.touch(idHash, now)) ?? record;
+    if (record.lastSeenAt > now || now - record.lastSeenAt >= this.config.idleTimeoutMs) return null;
+    if (now - record.lastSeenAt > TOUCH_INTERVAL_MS) {
+      const touched = await this.store.touch(idHash, now);
+      // A null touch means the record was concurrently revoked, expired or removed.
+      // Never fall back to the stale pre-touch record: that would resurrect its authority.
+      if (!touched || touched.revokedAt !== null || touched.expiresAt <= now) return null;
+      record = touched;
+    }
     return record;
   }
 
-  async revoke(token: string | undefined, reason: string): Promise<SessionRecord | null> {
-    if (!token || !TOKEN_FORMAT.test(token)) return null;
-    const idHash = hashSessionToken(token);
+  /** List only sessions that are active under both absolute and idle expiry rules. */
+  async listActiveForUser(userId: string): Promise<SessionRecord[]> {
+    const now = this.clock();
+    const records = await this.store.listActiveByUser(userId, now);
+    return records
+      .filter((record) => record.revokedAt === null && record.expiresAt > now && record.lastSeenAt <= now && now - record.lastSeenAt < this.config.idleTimeoutMs)
+      .sort((a, b) => b.lastSeenAt - a.lastSeenAt || b.createdAt - a.createdAt || a.idHash.localeCompare(b.idHash));
+  }
+
+  /** Look up an active session only when it belongs to the authenticated account. */
+  async findActiveForUser(userId: string, idHash: string): Promise<SessionRecord | null> {
     const record = await this.store.findByHash(idHash);
+    if (!record || record.userId !== userId || record.revokedAt !== null) return null;
+    const now = this.clock();
+    if (record.expiresAt <= now || record.lastSeenAt > now || now - record.lastSeenAt >= this.config.idleTimeoutMs) return null;
+    return record;
+  }
+
+  /** Validate token shape and derive its storage key without mutating session state. */
+  prepareRevoke(token: string | undefined): { idHash: string; now: number } | null {
+    if (!token || !TOKEN_FORMAT.test(token)) return null;
+    return { idHash: hashSessionToken(token), now: this.clock() };
+  }
+
+  async revoke(token: string | undefined, reason: string): Promise<SessionRecord | null> {
+    const prepared = this.prepareRevoke(token);
+    if (!prepared) return null;
+    const record = await this.store.findByHash(prepared.idHash);
     if (!record) return null;
-    await this.store.revoke(idHash, reason, this.clock());
+    await this.store.revoke(prepared.idHash, reason, prepared.now);
     return record;
   }
 
