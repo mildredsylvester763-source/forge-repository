@@ -119,9 +119,32 @@ function retryAfterMs(response: Response): number | null {
 }
 
 async function responseObject(response: Response): Promise<Record<string, unknown> | null> {
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const chunks: Uint8Array[] = [];
+  let total = 0;
   try {
-    const raw = await response.text();
-    if (raw.length > 16_384) return null;
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      total += part.value.byteLength;
+      if (total > 16_384) {
+        await reader.cancel().catch(() => undefined);
+        return null;
+      }
+      chunks.push(part.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const bytes = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  try {
+    const raw = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     const value: unknown = JSON.parse(raw);
     return typeof value === 'object' && value !== null && !Array.isArray(value)
       ? value as Record<string, unknown>
@@ -146,7 +169,7 @@ export async function sendSlackMessage(
   accessToken: string,
   fetcher: ProviderFetch = fetch,
 ): Promise<IncidentNotificationDeliveryResult> {
-  if (!/^[CGD][A-Z0-9]{8,63}$/.test(input.channelId) || !validText(input.text, 40_000) ||
+  if (typeof input !== 'object' || input === null || !/^[CGD][A-Z0-9]{8,63}$/.test(input.channelId) || !validText(input.text, 40_000) ||
       typeof accessToken !== 'string' || accessToken.length > 4096 ||
       !/^xox[bp]-[A-Za-z0-9-]{16,}$/.test(accessToken)) {
     return failure('slack', 'invalid_delivery_input', false);
@@ -195,7 +218,7 @@ export async function sendPagerDutyEvent(
   input: PagerDutyEventInput,
   fetcher: ProviderFetch = fetch,
 ): Promise<IncidentNotificationDeliveryResult> {
-  if (typeof input.routingKey !== 'string' || !/^[A-Za-z0-9]{32}$/.test(input.routingKey) ||
+  if (typeof input !== 'object' || input === null || typeof input.routingKey !== 'string' || !/^[A-Za-z0-9]{32}$/.test(input.routingKey) ||
       !validText(input.dedupKey, 255) ||
       !['trigger', 'acknowledge', 'resolve'].includes(input.action)) {
     return failure('pagerduty', 'invalid_delivery_input', false);

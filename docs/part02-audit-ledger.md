@@ -1124,3 +1124,10 @@ Five deterministic backend foundations were added in `src/modules/incidents/owne
 - **No live integrations claimed:** no Slack app registration, OAuth callback route, PagerDuty integration key, tenant connection, destination, webhook subscription or live provider handshake exists yet. No callback URL is published. Once the OAuth route is implemented, the callback path must be documented against a validated public origin; the owner will register the exact URI in the Slack app console and supply client credentials through the selected secret manager.
 - **Remaining owner inputs:** Slack app client ID/secret and approved public application origin; a production secret-vault/KMS adapter; a PagerDuty Events API v2 integration key for the intended service; tenant-owned destination/channel IDs and explicit severity-routing rules. Missing inputs do not block the remaining application-side work.
 - **Next exact work:** continue OB-066 with vault-backed Slack OAuth state/callback, durable tenant-scoped connections and destinations, PagerDuty key onboarding, notification rules, idempotent delivery persistence, bounded retry/dead-letter processing and disconnect/revocation. After OB-066 is completed or its external activation is precisely isolated, continue in catalogue order at OB-067; do not begin CG.
+
+
+### OB-066 provider response and input hardening follow-up (2026-12-02)
+
+- Adapter response parsing now streams at most 16 KiB from each provider response and cancels oversized bodies before JSON parsing; malformed UTF-8/JSON is rejected without retaining provider text. Slack and PagerDuty adapter entry points also reject null/non-object input without throwing.
+- Added negative tests for null adapter input and oversized provider responses.
+- Verification pending for this corrective checkpoint. The prior adapter checkpoint remains verified by CI run [46834920640](https://github.com/mildredsylvester763-source/forge-repository/actions/runs/46834920640).

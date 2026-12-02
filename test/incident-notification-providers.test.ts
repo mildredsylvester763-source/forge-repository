@@ -122,6 +122,24 @@ describe('OB-066 outside paging and chat provider adapters', () => {
     assert.equal(calls, 1);
   });
 
+  it('rejects non-object adapter inputs without throwing', async () => {
+    const slack = await sendSlackMessage(null as never, 'xoxb-abcdefghijklmnopqrstuvwx123456');
+    const pagerDuty = await sendPagerDutyEvent(null as never);
+    assert.equal(slack.errorCode, 'invalid_delivery_input');
+    assert.equal(pagerDuty.errorCode, 'invalid_delivery_input');
+  });
+
+  it('bounds provider response bodies before parsing them', async () => {
+    const oversized = await sendSlackMessage(
+      { channelId: 'C12345678', text: 'incident update' },
+      'xoxb-abcdefghijklmnopqrstuvwx123456',
+      async () => new Response('x'.repeat(16_385), { status: 200 }),
+    );
+    assert.equal(oversized.accepted, false);
+    assert.equal(oversized.errorCode, 'provider_rejected');
+    assert.equal(oversized.retryable, false);
+  });
+
   it('sends acknowledge and resolve without inventing a trigger payload', async () => {
     const seen: Record<string, unknown>[] = [];
     const fetcher: ProviderFetch = async (_url, init) => {
