@@ -168,7 +168,7 @@ describe('plans engine (PLAN GATE LAW)', () => {
   });
 
   it('pins every wired route to a catalog feature (342 routes)', () => {
-    assert.equal(Object.keys(ROUTE_GATES).length, 342);
+    assert.equal(Object.keys(ROUTE_GATES).length, 343);
     assert.equal(ROUTE_GATES['/v1/incidents/drills'], 'OB-064');
     assert.equal(ROUTE_GATES['/v1/incidents/drills/get'], 'OB-064');
     assert.equal(ROUTE_GATES['/v1/incidents/drills/start'], 'OB-064');
@@ -196,6 +196,7 @@ describe('plans engine (PLAN GATE LAW)', () => {
     assert.equal(ROUTE_GATES['/v1/incidents/mobile'], 'OB-067');
     assert.equal(ROUTE_GATES['/v1/incidents/mobile/action'], 'OB-067');
     assert.equal(gateForRoute('/v1/incidents/mobile')?.gate, 'plus');
+    assert.equal(ROUTE_GATES['/v1/incidents/integrations/providers'], 'OB-066');
     assert.equal(ROUTE_GATES['/v1/incidents/analytics'], 'OB-065');
     assert.equal(ROUTE_GATES['/v1/incidents/sla-credit-policy'], 'OB-063');
     assert.equal(gateForRoute('/v1/incidents/sla-credit-policy')?.gate, 'enterprise');

@@ -18,3 +18,6 @@ export type { IncidentQuietHours, IncidentAlertPreferences, IncidentAlertCreateI
 
 export { planIncidentNotifications, evaluateLegalNotice, evaluateVendorDependencyEvent, evaluateThirdPartyStatus, evaluateRecoveryEvidence } from './owner-configured-engines.ts';
 export type { IncidentDeliveryChannel, IncidentSeverity, IncidentDeliveryTarget, IncidentNotificationRule, IncidentNotificationPlanInput, PlannedIncidentDelivery, IncidentNotificationPlan, LegalNoticePolicy, LegalNoticeEvaluationInput, LegalNoticeEvaluation, VendorSignalDisposition, VendorDependencyBinding, VendorDependencyEvent, VendorDependencyEvaluation, CanonicalThirdPartyStatus, ThirdPartyStatusSource, ThirdPartyStatusSnapshot, ThirdPartyStatusEvaluation, RecoveryVerificationPolicy, RecoveryEvidence, RecoveryVerificationResult } from './owner-configured-engines.ts';
+
+export { listIncidentNotificationProviders, sendPagerDutyEvent, sendSlackMessage } from './notification-providers.ts';
+export type { IncidentNotificationProviderDescriptor, IncidentNotificationProviderId, IncidentNotificationDeliveryResult, PagerDutyEventInput, SlackMessageInput, ProviderFetch } from './notification-providers.ts';

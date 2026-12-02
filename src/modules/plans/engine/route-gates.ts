@@ -332,6 +332,7 @@ export const ROUTE_GATES: Readonly<Record<string, string>> = {
   '/v1/incidents/drills/executions/step/complete': 'OB-064',
   '/v1/incidents/acknowledge': 'OB-067',
   '/v1/incidents/resolve': 'OB-067',
+  '/v1/incidents/integrations/providers': 'OB-066',
   '/v1/incidents/analytics': 'OB-065',
   '/v1/incidents/sla-credit-policy': 'OB-063',
   '/v1/incidents/similar': 'OB-060',

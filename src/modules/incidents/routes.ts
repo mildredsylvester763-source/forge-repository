@@ -4,6 +4,7 @@ import type { HttpResult, RequestContext, RouteTable } from '../../kernel/http.t
 import { parseFields } from '../../kernel/validate.ts';
 import { IdentityService, sessionCredential } from '../identity/index.ts';
 import type { IncidentService } from './incident-service.ts';
+import { listIncidentNotificationProviders } from './notification-providers.ts';
 import type { CompleteRunbookStepInput, CreateRunbookInput, CreateIncidentDrillInput, IncidentMonitorSource } from './types.ts';
 
 function validMonitorSignature(secret: Buffer, timestamp: string | undefined, signature: string | undefined, rawBody: Buffer, now: number): boolean {
@@ -127,6 +128,12 @@ export function incidentRoutes(service: IncidentService, identity: IdentityServi
     },
     '/v1/incidents/acknowledge': { POST: async (ctx): Promise<HttpResult> => { const ownerId = await requireUser(ctx); const body = parseFields(await ctx.json(), { incidentId: { max: 128 } }); return { status: 200, body: await service.transition(ownerId, body.incidentId, 'acknowledged') }; } },
     '/v1/incidents/resolve': { POST: async (ctx): Promise<HttpResult> => { const ownerId = await requireUser(ctx); const body = parseFields(await ctx.json(), { incidentId: { max: 128 } }); return { status: 200, body: await service.transition(ownerId, body.incidentId, 'resolved') }; } },
+    '/v1/incidents/integrations/providers': {
+      GET: async (ctx): Promise<HttpResult> => {
+        await requireUser(ctx);
+        return { status: 200, body: { providers: listIncidentNotificationProviders() } };
+      },
+    },
     '/v1/incidents/analytics': { POST: async (ctx): Promise<HttpResult> => { const ownerId = await requireUser(ctx); return { status: 200, body: await service.analytics(ownerId) }; } },
     '/v1/incidents/similar': {
       POST: async (ctx): Promise<HttpResult> => {
