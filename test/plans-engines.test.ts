@@ -72,8 +72,8 @@ describe('plans engine (PLAN GATE LAW)', () => {
   it('pins the catalog gates plus the Enterprise workspace-admin feature', () => {
     const counts: Record<string, number> = {};
     for (const gate of Object.values(FEATURE_GATES)) counts[gate] = (counts[gate] ?? 0) + 1;
-    assert.equal(Object.keys(FEATURE_GATES).length, 670);
-    assert.deepEqual(counts, { free: 211, internal: 85, pro: 138, enterprise: 65, team: 56, plus: 113, engine: 2 });
+    assert.equal(Object.keys(FEATURE_GATES).length, 678);
+    assert.deepEqual(counts, { free: 213, internal: 91, pro: 138, enterprise: 65, team: 56, plus: 113, engine: 2 });
   });
 
   it('registers every tiered Part 02 row and excludes the seven not-tiered security rows', () => {
@@ -95,10 +95,18 @@ describe('plans engine (PLAN GATE LAW)', () => {
     ['CO-001', 'free'],
     ['TS-773', 'internal'],
     ['TS-774', 'enterprise'],
+    ['TS-775', 'internal'],
     ['TS-792', 'internal'],
     ['TS-793', 'internal'],
     ['TS-794', 'internal'],
+    ['TS-795', 'internal'],
+    ['TS-797', 'internal'],
+    ['TS-798', 'internal'],
+    ['TS-799', 'internal'],
+    ['TS-800', 'free'],
+    ['safety.text', 'free'],
     ['TS-791', 'internal'],
+    ['TS-2852', 'internal'],
     ['CO-004', 'enterprise'],
     ['CO-010', 'plus'],
     ['CO-020', 'team'],
@@ -803,4 +811,3 @@ describe('account data (Hook 16)', () => {
     assert.deepEqual(validateDeletionRequest({ userId: 'u1', confirm: true }), { ok: true, value: { userId: 'u1' } });
   });
 });
-

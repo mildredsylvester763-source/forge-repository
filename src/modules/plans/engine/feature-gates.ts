@@ -223,11 +223,18 @@ export const FEATURE_GATES: Readonly<Record<string, GateId>> = {
   'TQ-039': 'plus',
   'TQ-040': 'pro',
   'TS-791': 'internal',
+  'TS-2852': 'internal',
   'TS-773': 'internal',
   'TS-774': 'enterprise',
+  'TS-775': 'internal',
   'TS-792': 'internal',
   'TS-793': 'internal',
   'TS-794': 'internal',
-  ...PART02_FEATURE_GATES
+  ...PART02_FEATURE_GATES,
+  'TS-795': 'internal',
+  'TS-797': 'internal',
+  'TS-798': 'internal',
+  'TS-799': 'internal',
+  'TS-800': 'free',
+  'safety.text': 'free',
 };
-
