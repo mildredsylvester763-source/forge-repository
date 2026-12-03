@@ -7,6 +7,7 @@ import { isEngineCode, isPlanId } from './modules/plans/index.ts';
 import type { CountryRow, FreeEngineLimits, PassCatalogEntry, PlanId, RateLimitRule } from './modules/plans/index.ts';
 import { validateCountryRow, validateRateLimitRule } from './modules/plans/index.ts';
 import type { IncidentAutoTrigger, IncidentMonitorSource } from './modules/incidents/types.ts';
+import { parsePaystackSigningSecrets } from './modules/plans/paystack-webhooks.ts';
 
 export type Environment = 'development' | 'test' | 'production';
 
@@ -28,6 +29,8 @@ export interface ForgeConfig {
   };
   breach: { mode: 'fail-closed' | 'fail-open'; baseUrl: string; timeoutMs: number; checkOnSignIn: boolean };
   passkeys: { rpId: string | null; origins: readonly string[]; rpName: string };
+  /** Hook 6 (Paystack): verified HMAC-SHA512 signing keys for Paystack webhook events. Empty until configured. */
+  payments: { paystackSecretKeys: readonly string[] };
   plans: {
     plusUsdPerMonth: number;
     proUsdPerMonth: number;
@@ -500,6 +503,18 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ForgeConfig {
   const maxWrongfulBlockRate = optionalUnitRate(env, 'FORGE_SAFETY_MAX_WRONGFUL_BLOCK_RATE');
   const maxDescriptionReadingGrade = optionalNonNegativeNumber(env, 'FORGE_SAFETY_MAX_DESCRIPTION_READING_GRADE');
 
+  // Paystack webhook signing keys. Supports comma-separated sk_test_…/sk_live_… keys so a
+  // rotation can list the previous and next key together while the switch is in flight.
+  let paystackSecretKeys: string[];
+  try {
+    paystackSecretKeys = parsePaystackSigningSecrets(env.FORGE_PAYSTACK_SECRET_KEYS);
+  } catch (error) {
+    throw new ConfigError(error instanceof Error ? error.message : 'FORGE_PAYSTACK_SECRET_KEYS is invalid');
+  }
+  if (production && paystackSecretKeys.some((key) => key.startsWith('sk_test_'))) {
+    throw new ConfigError('FORGE_PAYSTACK_SECRET_KEYS must contain live Paystack secret keys in production');
+  }
+
   return {
     env: mode,
     host: env.FORGE_HOST ?? '127.0.0.1',
@@ -531,6 +546,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ForgeConfig {
       origins: webAuthnOrigins,
       rpName: webAuthnRpName,
     },
+    payments: { paystackSecretKeys },
     plans: {
       plusUsdPerMonth: money(env, 'FORGE_PLUS_USD_PER_MONTH', 9.99),
       proUsdPerMonth: money(env, 'FORGE_PRO_USD_PER_MONTH', 24.99),

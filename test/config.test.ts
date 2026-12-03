@@ -176,4 +176,31 @@ describe('configuration safety', () => {
     assert.throws(() => loadConfig({ FORGE_ENV: 'test', FORGE_SAFETY_MAX_DESCRIPTION_READING_GRADE: '-1' }), ConfigError);
     assert.throws(() => loadConfig({ FORGE_ENV: 'test', FORGE_SAFETY_MAX_DESCRIPTION_READING_GRADE: 'unknown' }), ConfigError);
   });
+
+  it('loads Paystack secret keys without requiring billing credentials before checkout is enabled', () => {
+    const c = loadConfig(prod({
+      FORGE_PAYSTACK_SECRET_KEYS: 'sk_live_FORGE_TEST_CONFIG_PLACEHOLDER_ALPHA,sk_live_FORGE_TEST_CONFIG_PLACEHOLDER_BRAVO',
+    }));
+    assert.deepEqual(c.payments.paystackSecretKeys, [
+      'sk_live_FORGE_TEST_CONFIG_PLACEHOLDER_ALPHA',
+      'sk_live_FORGE_TEST_CONFIG_PLACEHOLDER_BRAVO',
+    ]);
+    assert.equal(loadConfig({ FORGE_ENV: 'development' }).payments.paystackSecretKeys.length, 0);
+  });
+
+  it('rejects test-mode Paystack credentials in production', () => {
+    assert.throws(() => loadConfig(prod({
+      FORGE_PAYSTACK_SECRET_KEYS: 'sk_test_FORGE_TEST_KEY_PLACEHOLDER_ALPHA',
+    })), ConfigError);
+  });
+
+  it('rejects malformed or duplicate Paystack secret-key configuration', () => {
+    assert.throws(() => loadConfig(prod({ FORGE_PAYSTACK_SECRET_KEYS: 'wrong-format' })), ConfigError);
+    assert.throws(() => loadConfig(prod({
+      FORGE_PAYSTACK_SECRET_KEYS: 'sk_test_too_short',
+    })), ConfigError);
+    assert.throws(() => loadConfig(prod({
+      FORGE_PAYSTACK_SECRET_KEYS: 'sk_test_0123456789abcdef0123456789abcdef,sk_test_0123456789abcdef0123456789abcdef',
+    })), ConfigError);
+  });
 });

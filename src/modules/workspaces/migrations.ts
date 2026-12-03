@@ -21,7 +21,7 @@ export const workspaceMigrations: Migration[] = [
         owner_id TEXT NOT NULL,
         FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
       );
-      
+
       CREATE TABLE IF NOT EXISTS workspace_members (
         workspace_id TEXT NOT NULL,
         user_id TEXT NOT NULL,
@@ -31,11 +31,20 @@ export const workspaceMigrations: Migration[] = [
         FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
         FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
-      
+
       CREATE INDEX IF NOT EXISTS idx_workspaces_owner_id ON workspaces(owner_id);
       CREATE INDEX IF NOT EXISTS idx_workspaces_slug ON workspaces(slug);
       CREATE INDEX IF NOT EXISTS idx_workspace_members_workspace_id ON workspace_members(workspace_id);
       CREATE INDEX IF NOT EXISTS idx_workspace_members_user_id ON workspace_members(user_id);
+    `,
+  },
+  {
+    version: 2,
+    name: 'workspace_type',
+    sql: `
+      ALTER TABLE workspaces
+        ADD COLUMN workspace_type TEXT NOT NULL DEFAULT 'personal'
+        CHECK (workspace_type IN ('personal', 'team', 'studio', 'enterprise'));
     `,
   },
 ];
@@ -56,7 +65,7 @@ export const pgWorkspaceMigrations: Migration[] = [
         owner_id TEXT NOT NULL,
         CONSTRAINT fk_workspaces_owner_id FOREIGN KEY (owner_id) REFERENCES users(id) ON DELETE CASCADE
       );
-      
+
       CREATE TABLE IF NOT EXISTS workspace_members (
         workspace_id TEXT NOT NULL,
         user_id TEXT NOT NULL,
@@ -66,11 +75,20 @@ export const pgWorkspaceMigrations: Migration[] = [
         CONSTRAINT fk_workspace_members_workspace_id FOREIGN KEY (workspace_id) REFERENCES workspaces(id) ON DELETE CASCADE,
         CONSTRAINT fk_workspace_members_user_id FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
       );
-      
+
       CREATE INDEX IF NOT EXISTS idx_workspaces_owner_id ON workspaces(owner_id);
       CREATE INDEX IF NOT EXISTS idx_workspaces_slug ON workspaces(slug);
       CREATE INDEX IF NOT EXISTS idx_workspace_members_workspace_id ON workspace_members(workspace_id);
       CREATE INDEX IF NOT EXISTS idx_workspace_members_user_id ON workspace_members(user_id);
+    `,
+  },
+  {
+    version: 2,
+    name: 'workspace_type',
+    sql: `
+      ALTER TABLE workspaces
+        ADD COLUMN workspace_type TEXT NOT NULL DEFAULT 'personal'
+        CHECK (workspace_type IN ('personal', 'team', 'studio', 'enterprise'));
     `,
   },
 ];
