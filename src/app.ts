@@ -11,9 +11,42 @@ import { healthRoutes } from './kernel/health.ts';
 import { migrate, openDatabase, type Database } from './kernel/sqlite.ts';
 import { PostgresEventStore } from './kernel/postgres-events.ts';
 import type { SqlPool } from './kernel/sql.ts';
+import {
+  BuildCiService,
+  PostgresBuildCiStore,
+  SqliteBuildCiStore,
+  PostgresPipelineTemplateStore,
+  SqlitePipelineTemplateStore,
+  migrateBuildCiSqlite,
+  type PipelineAuthorizer,
+  SqliteWorkspaceMembershipReader,
+  PostgresWorkspaceMembershipReader,
+  createWorkspacePipelineAuthorizer,
+  workspaceAccessMigrations,
+  WebhookIngressService,
+  WebhookDeliveryProcessor,
+  ProviderPullRequestChangedFilesResolver,
+  ScheduleDispatcher,
+  SqliteScheduleOccurrenceStore,
+  PostgresScheduleOccurrenceStore,
+  SqliteWebhookDeliveryStore,
+  PostgresWebhookDeliveryStore,
+  SqliteProviderConnectionStore,
+  PostgresProviderConnectionStore,
+  ProviderConnectionOperations,
+  StoredWebhookConnectionResolver,
+  type ProviderSecretResolver,
+  type ProviderApiTransportResolver,
+  type WebhookConnectionResolver,
+  BuildCiWorkerHost,
+  type ScheduleWorkspaceSource,
+  buildCiRoutes,
+  WebhookDeliveryOperations,
+} from './modules/build-ci/index.ts';
 import { SqliteEventStore } from './kernel/sqlite-events.ts';
 import { InMemoryRateLimitStore, PostgresRateLimitStore, SqliteRateLimitStore, type SharedRateLimiter } from './kernel/rate-limit-store.ts';
 import { InMemoryOutboxStore, PostgresOutboxStore, SqliteOutboxStore, type OutboxStore } from './kernel/outbox.ts';
+import { gateBuildCiRoutes } from './modules/plans/build-ci-gate.ts';
 import {
   CompositeBreachChecker,
   DEFAULT_THROTTLE,
@@ -169,6 +202,24 @@ export interface AppOverrides {
   postgres?: SqlPool;
   /** Hook 16: server-side adapter for binary training/model artifacts stored outside the database. */
   accountArtifactExport?: AccountArtifactExportProvider;
+  /** Workspace-scoped policy supplied by the workspace/permissions module. Defaults to deny. */
+  buildCiAuthorize?: PipelineAuthorizer;
+  /** Supplied by the secrets/integrations subsystem; no webhook is accepted without a trusted binding and secret. */
+  webhookConnections?: WebhookConnectionResolver;
+  /** External secret/vault adapter. Enables authorized provider-connection management and stored resolver composition. */
+  providerSecrets?: ProviderSecretResolver;
+  /** Provider API transport with credentials and trusted origins managed outside Build & CI. */
+  providerApiTransports?: ProviderApiTransportResolver;
+  /** Optional worker host; it is not started unless autoStart is explicitly true. */
+  buildCiWorker?: {
+    workerId: string;
+    scheduleWorkspaces?: ScheduleWorkspaceSource;
+    pollIntervalMs?: number;
+    maxWebhookDeliveriesPerCycle?: number;
+    maxScheduleWorkspacesPerCycle?: number;
+    maxScheduleDispatchesPerWorkspace?: number;
+    autoStart?: boolean;
+  };
 }
 
 export interface ForgeApp {
@@ -189,12 +240,19 @@ export interface ForgeApp {
   statusPages: StatusPageService;
   incidents: IncidentService;
   workspaces: WorkspaceStore;
+  buildCi: BuildCiService;
   plans: PlansService;
   logger: Logger;
   /** The SQLite handle, or null (in-memory and PostgreSQL storage). */
   db: Database | null;
   /** CO-065: the durable delivery queue fed by the event stores' transactions. */
   outbox: OutboxStore;
+  /** Available only when a trusted webhook connection resolver is configured. */
+  webhookProcessor?: WebhookDeliveryProcessor;
+  /** Workspace-scoped durable schedule scanner and dispatcher; workers provide their trusted actor. */
+  scheduleDispatcher: ScheduleDispatcher;
+  /** Present only when an explicit worker configuration is supplied. */
+  worker?: BuildCiWorkerHost;
   close(): Promise<void>;
 }
 
@@ -276,6 +334,8 @@ function buildStorage(config: ForgeConfig, clock: Clock, logger: Logger, overrid
     migrate(db, 'status_pages', statusPageMigrations);
     migrate(db, 'incidents', incidentMigrations);
     migrate(db, 'plans', plansMigrations);
+    migrateBuildCiSqlite(db);
+    migrate(db, 'workspace_access', workspaceAccessMigrations);
     const outbox = new SqliteOutboxStore(db);
     const events = new SqliteEventStore({ db, clock, logger, outbox });
     const users = new SqliteUserStore(db);
@@ -467,12 +527,38 @@ async function collectAccountModuleData(storage: Storage, userId: string, artifa
   };
 }
 
+/** Build & CI stores share the app database; the in-memory layout gets its own SQLite handle. */
+function buildCiStorage(storage: Storage) {
+  if (storage.pool) {
+    const pool = storage.pool;
+    return {
+      ownDb: null, pipelines: new PostgresBuildCiStore(pool), templates: new PostgresPipelineTemplateStore(pool),
+      deliveries: new PostgresWebhookDeliveryStore(pool), connections: new PostgresProviderConnectionStore(pool),
+      occurrences: new PostgresScheduleOccurrenceStore(pool), memberships: new PostgresWorkspaceMembershipReader(pool),
+    };
+  }
+  const ownDb = storage.db ? null : openDatabase(':memory:');
+  if (ownDb) {
+    migrateBuildCiSqlite(ownDb);
+    migrate(ownDb, 'workspace_access', workspaceAccessMigrations);
+  }
+  const db = (storage.db ?? ownDb)!;
+  return {
+    ownDb, pipelines: new SqliteBuildCiStore(db), templates: new SqlitePipelineTemplateStore(db),
+    deliveries: new SqliteWebhookDeliveryStore(db), connections: new SqliteProviderConnectionStore(db),
+    occurrences: new SqliteScheduleOccurrenceStore(db), memberships: new SqliteWorkspaceMembershipReader(db),
+  };
+}
+
 /**
  * Composition root: the one place where modules are wired together.
 
  * Adding a module means adding its routes here and (if it reacts to others) subscribing to events.
  */
 export function buildApp(config: ForgeConfig, overrides: AppOverrides = {}): ForgeApp {
+  if (overrides.webhookConnections && overrides.providerSecrets) {
+    throw new Error('Configure either webhookConnections or providerSecrets, not both; provider connection management requires the stored resolver.');
+  }
   const clock = overrides.clock ?? systemClock;
   const logger = overrides.logger ?? createLogger({ level: config.logLevel });
   const storage = buildStorage(config, clock, logger, overrides);
@@ -557,6 +643,66 @@ export function buildApp(config: ForgeConfig, overrides: AppOverrides = {}): For
     workspaceStore: storage.workspaces,
     accountDataExport: (userId) => collectAccountModuleData(storage, userId, overrides.accountArtifactExport),
   });
+  // Workspace permissions are read from persisted membership records; identity alone grants no access.
+  const buildStores = buildCiStorage(storage);
+  const authorizeBuildCi = overrides.buildCiAuthorize ?? createWorkspacePipelineAuthorizer(buildStores.memberships);
+  const buildCi = new BuildCiService({ store: buildStores.pipelines, templates: buildStores.templates, authorize: authorizeBuildCi });
+  const webhookDeliveryOperations = new WebhookDeliveryOperations({ deliveries: buildStores.deliveries, authorize: authorizeBuildCi, now: clock });
+
+  const webhookConnections = overrides.webhookConnections ??
+    (overrides.providerSecrets ? new StoredWebhookConnectionResolver(buildStores.connections, overrides.providerSecrets) : undefined);
+  const webhookIngress = webhookConnections
+    ? new WebhookIngressService({ connections: webhookConnections, deliveries: buildStores.deliveries })
+    : undefined;
+
+  const changedFilesResolver = overrides.providerApiTransports
+    ? new ProviderPullRequestChangedFilesResolver(overrides.providerApiTransports)
+    : undefined;
+  const webhookProcessor = webhookConnections
+    ? new WebhookDeliveryProcessor({
+        deliveries: buildStores.deliveries, connections: webhookConnections, buildCi, now: clock,
+        ...(changedFilesResolver ? { changedFiles: changedFilesResolver } : {}),
+      })
+    : undefined;
+
+  const providerConnectionOperations = overrides.providerSecrets
+    ? new ProviderConnectionOperations({
+        connections: buildStores.connections,
+        secrets: overrides.providerSecrets,
+        authorize: authorizeBuildCi,
+        now: clock,
+      })
+    : undefined;
+
+  const scheduleDispatcher = new ScheduleDispatcher({
+    occurrences: buildStores.occurrences,
+    pipelines: buildStores.pipelines,
+    buildCi,
+    now: clock,
+  });
+
+  const worker = overrides.buildCiWorker
+    ? new BuildCiWorkerHost({
+        workerId: overrides.buildCiWorker.workerId,
+        logger,
+        ...(webhookProcessor ? { webhooks: webhookProcessor } : {}),
+        ...(overrides.buildCiWorker.scheduleWorkspaces
+          ? { schedules: scheduleDispatcher, scheduleWorkspaces: overrides.buildCiWorker.scheduleWorkspaces }
+          : {}),
+        ...(overrides.buildCiWorker.pollIntervalMs !== undefined ? { pollIntervalMs: overrides.buildCiWorker.pollIntervalMs } : {}),
+        ...(overrides.buildCiWorker.maxWebhookDeliveriesPerCycle !== undefined
+          ? { maxWebhookDeliveriesPerCycle: overrides.buildCiWorker.maxWebhookDeliveriesPerCycle }
+          : {}),
+        ...(overrides.buildCiWorker.maxScheduleWorkspacesPerCycle !== undefined
+          ? { maxScheduleWorkspacesPerCycle: overrides.buildCiWorker.maxScheduleWorkspacesPerCycle }
+          : {}),
+        ...(overrides.buildCiWorker.maxScheduleDispatchesPerWorkspace !== undefined
+          ? { maxScheduleDispatchesPerWorkspace: overrides.buildCiWorker.maxScheduleDispatchesPerWorkspace }
+          : {}),
+      })
+    : undefined;
+  if (worker && overrides.buildCiWorker?.autoStart === true) worker.start();
+
   const offlineSync = new OfflineSyncService({ store: storage.offlineSync, clock });
 
   const ungated: RouteTable = {
@@ -591,6 +737,10 @@ export function buildApp(config: ForgeConfig, overrides: AppOverrides = {}): For
     }),
     ...slaCreditPolicyRoutes(storage.incidents, identity, config.cookie, config.plans.adminUsers, clock),
     ...plansRoutes(plans, identity, config.cookie, config.plans, new HmacPaymentProvider(config.plans.paymentWebhookSecret)),
+    ...gateBuildCiRoutes(
+      buildCiRoutes(buildCi, identity, config.cookie, clock, webhookIngress, webhookDeliveryOperations, providerConnectionOperations),
+      plans, identity, config.cookie,
+    ),
   };
 
   const routes = applyRouteGates(ungated, plans, identity, {
@@ -605,14 +755,17 @@ export function buildApp(config: ForgeConfig, overrides: AppOverrides = {}): For
     allowedOrigins: config.allowedOrigins,
     trustProxyHops: config.trustProxyHops,
     hsts: config.env === 'production',
+    // Only pipeline-definition creation needs a larger body budget; all other routes keep the 16 KiB default.
+    maxBodyBytes: { '/v1/build-ci/pipelines': 300 * 1024, '/v1/webhooks/github': 2 * 1024 * 1024, '/v1/webhooks/gitlab': 2 * 1024 * 1024 },
   });
 
   const close = async (): Promise<void> => {
+    await worker?.stop();
     storage.db?.close();
     if (storage.syncDb && storage.syncDb !== storage.db) storage.syncDb.close();
+    buildStores.ownDb?.close();
     await storage.pool?.end();
   };
 
-  return { handler, events, identity, offlineSync, tasks, orchestrator, testQuality, testGeneration, liveTesting, webSearch, workspaceRetrieval, searchIntegrity, aiTraining, trainingData, statusPages, incidents, workspaces: storage.workspaces, plans, logger, db: storage.db, outbox: storage.outbox, close };
+  return { handler, events, identity, offlineSync, tasks, orchestrator, testQuality, testGeneration, liveTesting, webSearch, workspaceRetrieval, searchIntegrity, aiTraining, trainingData, statusPages, incidents, workspaces: storage.workspaces, plans, logger, db: storage.db, outbox: storage.outbox, buildCi, ...(webhookIngress ? { webhookIngress } : {}), ...(webhookProcessor ? { webhookProcessor } : {}), scheduleDispatcher, ...(worker ? { worker } : {}), close };
 }
-

@@ -18,11 +18,12 @@ export interface RequestContext {
   readonly userAgent: string;
   readonly method: string;
   readonly path: string;
+  query(name: string): string | undefined;
   header(name: string): string | undefined;
   cookie(name: string): string | undefined;
+  json(): Promise<Record<string, unknown>>;
   /** Exact request bytes for HMAC-signed provider webhooks. */
   rawBody?(): Promise<Buffer>;
-  json(): Promise<Record<string, unknown>>;
 }
 
 export type RouteHandler = (ctx: RequestContext) => Promise<HttpResult>;
@@ -34,7 +35,7 @@ export interface HttpOptions {
   allowedOrigins: readonly string[];
   trustProxyHops: number;
   hsts: boolean;
-  maxBodyBytes?: number;
+  maxBodyBytes?: number | Readonly<Record<string, number>>;
 }
 
 const DEFAULT_MAX_BODY = 16 * 1024;
@@ -128,7 +129,7 @@ function send(res: ServerResponse, status: number, body: unknown, headers?: Reco
 }
 
 export function createHttpHandler(options: HttpOptions) {
-  const maxBody = options.maxBodyBytes ?? DEFAULT_MAX_BODY;
+  const defaultMaxBody = typeof options.maxBodyBytes === 'number' ? options.maxBodyBytes : DEFAULT_MAX_BODY;
 
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const started = process.hrtime.bigint();
@@ -160,8 +161,11 @@ export function createHttpHandler(options: HttpOptions) {
       const cookies = parseCookies(req.headers.cookie);
       let bodyPromise: Promise<Record<string, unknown>> | undefined;
       let rawBodyPromise: Promise<Buffer> | undefined;
+      const routeMaxBody = typeof options.maxBodyBytes === 'number'
+        ? options.maxBodyBytes
+        : options.maxBodyBytes?.[url.pathname] ?? defaultMaxBody;
       const rawBody = (): Promise<Buffer> => {
-        rawBodyPromise ??= readBody(req, maxBody);
+        rawBodyPromise ??= readBody(req, routeMaxBody);
         return rawBodyPromise;
       };
       const ctx: RequestContext = {
@@ -170,6 +174,7 @@ export function createHttpHandler(options: HttpOptions) {
         userAgent: String(req.headers['user-agent'] ?? '').slice(0, 256),
         method,
         path: url.pathname,
+        query: (name) => url.searchParams.get(name) ?? undefined,
         header: (name) => {
           const v = req.headers[name.toLowerCase()];
           return Array.isArray(v) ? v[0] : v;
