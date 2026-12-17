@@ -14,7 +14,7 @@ async function signedIn(h: Harness, email: string): Promise<{ cookie: string; us
 
 async function addThreeSeatWorkspace(h: Harness, ownerId: string, memberIds: readonly string[]): Promise<void> {
   const workspaceId = 'team-workspace-' + ownerId;
-  await h.app.workspaces.create({ id: workspaceId, slug: workspaceId, name: 'Team workspace', description: null, createdAt: h.clock.now, updatedAt: h.clock.now, ownerId });
+  await h.app.workspaces.create({ id: workspaceId, slug: workspaceId, name: 'Team workspace', description: null, createdAt: h.clock.now, updatedAt: h.clock.now, ownerId, workspaceType: 'personal' });
   for (const userId of memberIds) {
     if (userId !== ownerId) await h.app.workspaces.addMember(workspaceId, userId, 'member');
   }
@@ -1319,7 +1319,7 @@ describe('incident drills and game days (OB-064)', () => {
       assert.equal((await h.post('/v1/incidents/drills', payload, { cookie: free.cookie })).status, 402);
       await h.app.plans.setPlan(other.userId, 'team');
       const workspaceId = 'team-workspace-' + owner.userId;
-      await h.app.workspaces.create({ id: workspaceId, slug: workspaceId, name: 'Team workspace', description: null, createdAt: h.clock.now, updatedAt: h.clock.now, ownerId: owner.userId });
+      await h.app.workspaces.create({ id: workspaceId, slug: workspaceId, name: 'Team workspace', description: null, createdAt: h.clock.now, updatedAt: h.clock.now, ownerId: owner.userId, workspaceType: 'personal' });
       await h.app.workspaces.addMember(workspaceId, other.userId, 'member');
       const belowMinimum = await h.post('/v1/incidents/drills', payload, { cookie: owner.cookie });
       assert.equal(belowMinimum.status, 402); assert.equal(await errorCode(belowMinimum), 'team_seats_required');
