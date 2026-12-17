@@ -9,6 +9,14 @@ import type { GateId } from './plan-engine.ts';
 import { FEATURE_GATES } from './feature-gates.ts';
 
 export const ROUTE_GATES: Readonly<Record<string, string>> = {
+  '/v1/build-ci/pipelines': 'BD-001',
+  '/v1/build-ci/pipelines/versions': 'BD-001',
+  '/v1/build-ci/pipelines/versions/diff': 'BD-001',
+  '/v1/build-ci/pipelines/version': 'BD-001',
+  '/v1/build-ci/pipelines/trigger': 'BD-016',
+  '/v1/build-ci/pipelines/rollback': 'BD-030',
+  '/v1/build-ci/pipelines/dry-run': 'BD-029',
+  '/v1/build-ci/pipelines/dry-run/scenarios': 'BD-029',
   '/v1/auth/register': 'CO-001',
   '/v1/auth/sign-in': 'CO-001',
   '/v1/auth/sign-out': 'CO-001',
@@ -360,4 +368,3 @@ export function gateForRoute(path: string): { feature: string; gate: GateId } | 
   const gate = FEATURE_GATES[feature];
   return gate === undefined ? null : { feature, gate };
 }
-

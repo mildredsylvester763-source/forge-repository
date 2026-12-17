@@ -22,6 +22,7 @@ import { pgTrainingDataMigrations } from './modules/training-data/index.ts';
 import { pgStatusPageMigrations } from './modules/status-pages/index.ts';
 import { pgIncidentMigrations } from './modules/incidents/index.ts';
 import { pgWorkspaceMigrations } from './modules/workspaces/index.ts';
+import { buildCiPostgresMigrations, workspaceAccessMigrations } from './modules/build-ci/index.ts';
 
 async function main(): Promise<void> {
   let config;
@@ -63,6 +64,8 @@ async function main(): Promise<void> {
     await migratePostgres(pool, 'status_pages', pgStatusPageMigrations);
     await migratePostgres(pool, 'incidents', pgIncidentMigrations);
     await migratePostgres(pool, 'plans', pgPlansMigrations);
+    await migratePostgres(pool, 'build_ci', buildCiPostgresMigrations);
+    await migratePostgres(pool, 'workspace_access', workspaceAccessMigrations);
     logger.info('database ready', { kind: 'postgresql' });
   }
 

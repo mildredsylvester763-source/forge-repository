@@ -176,7 +176,7 @@ describe('plans engine (PLAN GATE LAW)', () => {
   });
 
   it('pins every wired route to a catalog feature (342 routes)', () => {
-    assert.equal(Object.keys(ROUTE_GATES).length, 342);
+    assert.equal(Object.keys(ROUTE_GATES).length, 350);
     assert.equal(ROUTE_GATES['/v1/incidents/drills'], 'OB-064');
     assert.equal(ROUTE_GATES['/v1/incidents/drills/get'], 'OB-064');
     assert.equal(ROUTE_GATES['/v1/incidents/drills/start'], 'OB-064');

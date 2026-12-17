@@ -962,8 +962,8 @@ describe('plan hooks batch B (country table, snapshots, admin console, promotion
       await h.app.testQuality.writeGolden(owner.id, 'owner-golden', { expected: 'owner-value' });
       await h.app.statusPages.createPage(owner.id, { name: 'Owner Status', slug: 'owner-status-export' });
       const workspaceStore = new SqliteWorkspaceStore(h.app.db!);
-      await workspaceStore.create({ id: 'owner-export-workspace', slug: 'owner-export-workspace', name: 'Owner Workspace', description: null, createdAt: 1_800_000_000_000, updatedAt: 1_800_000_000_000, ownerId: owner.id });
-      await workspaceStore.create({ id: 'other-export-workspace', slug: 'other-export-workspace', name: 'Other Workspace', description: null, createdAt: 1_800_000_000_000, updatedAt: 1_800_000_000_000, ownerId: other.id });
+      await workspaceStore.create({ id: 'owner-export-workspace', slug: 'owner-export-workspace', name: 'Owner Workspace', description: null, createdAt: 1_800_000_000_000, updatedAt: 1_800_000_000_000, ownerId: owner.id, workspaceType: 'personal' });
+      await workspaceStore.create({ id: 'other-export-workspace', slug: 'other-export-workspace', name: 'Other Workspace', description: null, createdAt: 1_800_000_000_000, updatedAt: 1_800_000_000_000, ownerId: other.id, workspaceType: 'personal' });
       await h.app.offlineSync.apply(owner.id, { clientId: 'export-phone', sequence: 1, entityType: 'document', entityId: 'owner-offline-doc', baseVersion: 0, kind: 'put', payload: { body: 'owner offline content' }, causalClock: { 'export-phone': 1 } });
       const offlineConflict = await h.app.offlineSync.apply(owner.id, { clientId: 'export-tablet', sequence: 1, entityType: 'document', entityId: 'owner-offline-doc', baseVersion: 0, kind: 'put', payload: { body: 'owner offline conflict' }, causalClock: { 'export-tablet': 1 } });
       await h.app.offlineSync.resolveConflict(owner.id, offlineConflict.conflict!.conflictId, 'keep_current', owner.id);

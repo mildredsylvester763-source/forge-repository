@@ -14,6 +14,7 @@ function context(body: Record<string, unknown> = {}, token: string | undefined =
     userAgent: 'co-100-test',
     method: 'POST',
     path: '/',
+    query: () => undefined,
     header: (name) => name.toLowerCase() === 'authorization' && token ? `Bearer ${token}` : undefined,
     cookie: () => undefined,
     json: async () => body,
