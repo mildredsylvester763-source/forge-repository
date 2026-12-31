@@ -110,10 +110,7 @@ export interface Entitlement {
 export interface PlanPrices {
   readonly plusUsdPerMonth: number;
   readonly proUsdPerMonth: number;
-  readonly maxUsdPerMonth: number;
-  readonly ultraUsdPerMonth: number;
   readonly studioUsdPerMonth: number;
-  readonly businessProUsdPerSeatPerMonth: number;
   readonly teamUsdPerSeatPerMonth: number;
   readonly teamMinSeats: number;
   readonly enterpriseFromUsdPerMonth: number;
