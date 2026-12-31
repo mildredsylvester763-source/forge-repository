@@ -52,14 +52,17 @@ import {
 
 /** The PLAN GATE LAW, pinned: one gate per feature, plans cumulative, Studio covers Team, internal never sold. */
 describe('plans engine (PLAN GATE LAW)', () => {
-  it('walks the plan ladder: cumulative plans, Studio covers Team but never Enterprise', () => {
+  it('walks the plan ladder by rank and group (Plan Hooks Part B)', () => {
     const ladder: Array<{ plan: PlanId; gates: Record<GateId, boolean> }> = [
-      { plan: 'free', gates: { free: true, plus: false, pro: false, team: false, enterprise: false, internal: true, engine: true } },
-      { plan: 'plus', gates: { free: true, plus: true, pro: false, team: false, enterprise: false, internal: true, engine: true } },
-      { plan: 'pro', gates: { free: true, plus: true, pro: true, team: false, enterprise: false, internal: true, engine: true } },
-      { plan: 'studio', gates: { free: true, plus: true, pro: true, team: true, enterprise: false, internal: true, engine: true } },
-      { plan: 'team', gates: { free: true, plus: true, pro: true, team: true, enterprise: false, internal: true, engine: true } },
-      { plan: 'enterprise', gates: { free: true, plus: true, pro: true, team: true, enterprise: true, internal: true, engine: true } },
+      { plan: 'free', gates: { free: true, plus: false, pro: false, max: false, ultra: false, team: false, enterprise: false, internal: true, engine: true } },
+      { plan: 'plus', gates: { free: true, plus: true, pro: false, max: false, ultra: false, team: false, enterprise: false, internal: true, engine: true } },
+      { plan: 'pro', gates: { free: true, plus: true, pro: true, max: false, ultra: false, team: false, enterprise: false, internal: true, engine: true } },
+      { plan: 'max', gates: { free: true, plus: true, pro: true, max: true, ultra: false, team: false, enterprise: false, internal: true, engine: true } },
+      { plan: 'ultra', gates: { free: true, plus: true, pro: true, max: true, ultra: true, team: false, enterprise: false, internal: true, engine: true } },
+      { plan: 'studio', gates: { free: true, plus: true, pro: true, max: true, ultra: false, team: true, enterprise: false, internal: true, engine: true } },
+      { plan: 'team', gates: { free: true, plus: true, pro: true, max: false, ultra: false, team: true, enterprise: false, internal: true, engine: true } },
+      { plan: 'business_pro', gates: { free: true, plus: true, pro: true, max: true, ultra: false, team: true, enterprise: false, internal: true, engine: true } },
+      { plan: 'enterprise', gates: { free: true, plus: true, pro: true, max: true, ultra: true, team: true, enterprise: true, internal: true, engine: true } },
     ];
     for (const row of ladder) {
       for (const [gate, allowed] of Object.entries(row.gates) as Array<[GateId, boolean]>) {
@@ -168,7 +171,7 @@ describe('plans engine (PLAN GATE LAW)', () => {
   });
 
   it('pins plan ids and the free default', () => {
-    assert.deepEqual([...PLAN_IDS], ['free', 'plus', 'pro', 'studio', 'team', 'enterprise']);
+    assert.deepEqual([...PLAN_IDS], ['free', 'plus', 'pro', 'max', 'ultra', 'studio', 'team', 'business_pro', 'enterprise']);
     assert.equal(DEFAULT_PLAN, 'free');
     assert.equal(isPlanId('pro'), true);
     assert.equal(isPlanId('diamond'), false);
