@@ -168,7 +168,7 @@ describe('plans engine (PLAN GATE LAW)', () => {
   });
 
   it('pins plan ids and the free default', () => {
-    assert.deepEqual([...PLAN_IDS], ['free', 'plus', 'pro', 'studio', 'team', 'enterprise']);
+    assert.deepEqual([...PLAN_IDS], ['free', 'plus', 'pro', 'max', 'ultra', 'studio', 'team', 'business_pro', 'enterprise']);
     assert.equal(DEFAULT_PLAN, 'free');
     assert.equal(isPlanId('pro'), true);
     assert.equal(isPlanId('diamond'), false);
