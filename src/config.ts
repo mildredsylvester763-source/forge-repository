@@ -34,8 +34,11 @@ export interface ForgeConfig {
   plans: {
     plusUsdPerMonth: number;
     proUsdPerMonth: number;
+    maxUsdPerMonth: number;
+    ultraUsdPerMonth: number;
     studioUsdPerMonth: number;
     teamUsdPerSeatPerMonth: number;
+    businessProUsdPerSeatPerMonth: number;
     teamMinSeats: number;
     enterpriseFromUsdPerMonth: number;
     /** Hook 5: master gate flag. When false, canUse allows everyone (development convenience only). */
@@ -46,8 +49,8 @@ export interface ForgeConfig {
     engineBundlePlans: readonly PlanId[];
     /** Hook 2b: the free level every unpaid engine runs at. */
     freeEngineLimits: FreeEngineLimits;
-    /** The monthly credit pool per paid plan (Numbers Plan, 2 Nov 2026). Free draws the window instead. */
-    monthlyCredits: Readonly<Record<'plus' | 'pro' | 'studio' | 'team', number>>;
+    /** The monthly credit pool per paid plan (Plan Hooks Part B, 3 Dec 2026). Free draws the window instead. */
+    monthlyCredits: Readonly<Record<'plus' | 'pro' | 'max' | 'ultra' | 'studio' | 'team' | 'business_pro', number>>;
     /** Hook 4: the pass catalog. Empty until the owner sets prices; never hardcoded. */
     passCatalog: readonly PassCatalogEntry[];
     /** Hook 6: the HMAC secret payment events are signed with. Required in production. */
@@ -262,7 +265,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ForgeConfig {
   for (const part of (env.FORGE_ENGINE_BUNDLE_PLANS ?? '').split(',')) {
     const code = part.trim();
     if (code === '') continue;
-    if (!isPlanId(code)) throw new ConfigError('FORGE_ENGINE_BUNDLE_PLANS entries must be plan ids (free, plus, pro, studio, team, enterprise)');
+    if (!isPlanId(code)) throw new ConfigError('FORGE_ENGINE_BUNDLE_PLANS entries must be plan ids (free, plus, pro, max, ultra, studio, team, business_pro, enterprise)');
     engineBundlePlans.push(code);
   }
   const freeEngineLimits: FreeEngineLimits = {
@@ -270,11 +273,14 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ForgeConfig {
     windowHours: int(env, 'FORGE_FREE_WINDOW_HOURS', 5, 1, 720),
     monthlyCeiling: int(env, 'FORGE_FREE_MONTHLY_CEILING', 600, 0, 1_000_000),
   };
-  const monthlyCredits: Readonly<Record<'plus' | 'pro' | 'studio' | 'team', number>> = {
+  const monthlyCredits: Readonly<Record<'plus' | 'pro' | 'max' | 'ultra' | 'studio' | 'team' | 'business_pro', number>> = {
     plus: int(env, 'FORGE_PLUS_MONTHLY_CREDITS', 3000, 0, 1_000_000),
-    pro: int(env, 'FORGE_PRO_MONTHLY_CREDITS', 7500, 0, 1_000_000),
-    studio: int(env, 'FORGE_STUDIO_MONTHLY_CREDITS', 18000, 0, 1_000_000),
-    team: int(env, 'FORGE_TEAM_MONTHLY_CREDITS', 11800, 0, 1_000_000),
+    pro: int(env, 'FORGE_PRO_MONTHLY_CREDITS', 8000, 0, 1_000_000),
+    max: int(env, 'FORGE_MAX_MONTHLY_CREDITS', 18000, 0, 1_000_000),
+    ultra: int(env, 'FORGE_ULTRA_MONTHLY_CREDITS', 30000, 0, 1_000_000),
+    studio: int(env, 'FORGE_STUDIO_MONTHLY_CREDITS', 20000, 0, 1_000_000),
+    team: int(env, 'FORGE_TEAM_MONTHLY_CREDITS', 10000, 0, 1_000_000),
+    business_pro: int(env, 'FORGE_BUSINESS_PRO_MONTHLY_CREDITS', 28000, 0, 1_000_000),
   };
   let passCatalog: readonly PassCatalogEntry[] = [];
   if (env.FORGE_PASS_CATALOG !== undefined && env.FORGE_PASS_CATALOG !== '') {
@@ -548,10 +554,13 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ForgeConfig {
     },
     payments: { paystackSecretKeys },
     plans: {
-      plusUsdPerMonth: money(env, 'FORGE_PLUS_USD_PER_MONTH', 9.99),
-      proUsdPerMonth: money(env, 'FORGE_PRO_USD_PER_MONTH', 24.99),
-      studioUsdPerMonth: money(env, 'FORGE_STUDIO_USD_PER_MONTH', 59.99),
-      teamUsdPerSeatPerMonth: money(env, 'FORGE_TEAM_USD_PER_SEAT_PER_MONTH', 39),
+      plusUsdPerMonth: money(env, 'FORGE_PLUS_USD_PER_MONTH', 19.99),
+      proUsdPerMonth: money(env, 'FORGE_PRO_USD_PER_MONTH', 49.99),
+      maxUsdPerMonth: money(env, 'FORGE_MAX_USD_PER_MONTH', 99),
+      ultraUsdPerMonth: money(env, 'FORGE_ULTRA_USD_PER_MONTH', 249),
+      studioUsdPerMonth: money(env, 'FORGE_STUDIO_USD_PER_MONTH', 129),
+      teamUsdPerSeatPerMonth: money(env, 'FORGE_TEAM_USD_PER_SEAT_PER_MONTH', 59),
+      businessProUsdPerSeatPerMonth: money(env, 'FORGE_BUSINESS_PRO_USD_PER_SEAT_PER_MONTH', 169),
       teamMinSeats: int(env, 'FORGE_TEAM_MIN_SEATS', 3, 1, 10_000),
       enterpriseFromUsdPerMonth: money(env, 'FORGE_ENTERPRISE_FROM_USD_PER_MONTH', 1000),
       gatesEnabled,
