@@ -1,9 +1,16 @@
 /**
  * FORGE plan gates — the PLAN GATE LAW (8 Nov 2026).
  * Every feature in the catalog carries exactly ONE gate: the lowest plan that unlocks it.
- * Plans are cumulative (Free < Plus < Pro < Team < Enterprise). Studio is Pro access with
- * bigger pools and three seats, and it also satisfies Team-gated rows. Internal rows are
- * forge machinery: never sold, never enforced. Prices live in config only, never here.
+ * Internal rows are forge machinery: never sold, never enforced. Prices live in config only,
+ * never here.
+ *
+ * 3 Dec 2026 — rank and group (Plan Hooks Part B). Every plan has a RANK (0 to 4, how high
+ * its features go) and a GROUP (0 personal, 1 team, 2 enterprise):
+ *   free 0/0, plus 1/0, pro 2/0, max 3/0, ultra 4/0,
+ *   studio 3/1, team 2/1 (shown as Business Plus), business_pro 3/1, enterprise 4/2.
+ * Plus and Pro rows need that rank. Team rows need a group plan of rank 2 or higher.
+ * Enterprise rows need the enterprise group. No catalog row is tagged Max or Ultra yet, so
+ * those two gates do not exist yet; the plans already carry ranks 3 and 4 for them.
  *
  * 10 Nov 2026 — the engine law, from the With-Plans catalog, the Plan Hooks build notes
  * and the Engine Row Map (Google Drive): the TEN creative engines are open to every plan
@@ -12,17 +19,41 @@
  * allow them and say which limit level applies (free_level or paid_level). Passes are sold
  * per engine, under any base plan, and never bundled into one "creative" pass.
  */
-export type PlanId = 'free' | 'plus' | 'pro' | 'studio' | 'team' | 'enterprise';
+export type PlanId = 'free' | 'plus' | 'pro' | 'max' | 'ultra' | 'studio' | 'team' | 'business_pro' | 'enterprise';
 export type GateId = 'free' | 'plus' | 'pro' | 'team' | 'enterprise' | 'internal' | 'engine';
 
-export const PLAN_IDS: readonly PlanId[] = ['free', 'plus', 'pro', 'studio', 'team', 'enterprise'];
+export const PLAN_IDS: readonly PlanId[] = ['free', 'plus', 'pro', 'max', 'ultra', 'studio', 'team', 'business_pro', 'enterprise'];
 
 /** Every user is at least Free; no account row is needed for it. */
 export const DEFAULT_PLAN: PlanId = 'free';
 
-/** Plan rank on the gate ladder. Studio sits with Team: Pro access plus every Team-gated row. */
-const PLAN_RANK: Record<PlanId, number> = { free: 0, plus: 1, pro: 2, studio: 3, team: 3, enterprise: 4 };
-const GATE_RANK: Record<GateId, number> = { free: 0, plus: 1, pro: 2, team: 3, enterprise: 4, internal: -1, engine: -1 };
+export interface PlanLevel {
+  /** 0 free, 1 plus, 2 pro, 3 max, 4 ultra. */
+  readonly rank: number;
+  /** 0 personal, 1 team, 2 enterprise. */
+  readonly group: number;
+}
+
+export const PLAN_LEVELS: Readonly<Record<PlanId, PlanLevel>> = {
+  free: { rank: 0, group: 0 },
+  plus: { rank: 1, group: 0 },
+  pro: { rank: 2, group: 0 },
+  max: { rank: 3, group: 0 },
+  ultra: { rank: 4, group: 0 },
+  studio: { rank: 3, group: 1 },
+  team: { rank: 2, group: 1 },
+  business_pro: { rank: 3, group: 1 },
+  enterprise: { rank: 4, group: 2 },
+};
+
+/** The lowest rank and group that satisfy each enforced gate. */
+const GATE_NEEDS: Readonly<Record<Exclude<GateId, 'internal' | 'engine'>, PlanLevel>> = {
+  free: { rank: 0, group: 0 },
+  plus: { rank: 1, group: 0 },
+  pro: { rank: 2, group: 0 },
+  team: { rank: 2, group: 1 },
+  enterprise: { rank: 4, group: 2 },
+};
 
 /**
  * The ten creative engines (Engine Row Map + With-Plans catalog, 10 Nov 2026), by code.
@@ -112,6 +143,9 @@ export function checkEntitlement(record: Pick<PlanRecord, 'plan' | 'enginePasses
       engineLevels,
     };
   }
-  const allowed = GATE_RANK[gate] <= PLAN_RANK[plan];
+  // A plan code this build does not know is refused, never guessed.
+  const level: PlanLevel | undefined = PLAN_LEVELS[plan];
+  const needs = GATE_NEEDS[gate];
+  const allowed = level !== undefined && level.rank >= needs.rank && level.group >= needs.group;
   return { allowed, feature, gate, plan, reason: allowed ? 'unlocked' : 'plan_too_low' };
 }

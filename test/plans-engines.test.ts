@@ -59,6 +59,9 @@ describe('plans engine (PLAN GATE LAW)', () => {
       { plan: 'pro', gates: { free: true, plus: true, pro: true, team: false, enterprise: false, internal: true, engine: true } },
       { plan: 'studio', gates: { free: true, plus: true, pro: true, team: true, enterprise: false, internal: true, engine: true } },
       { plan: 'team', gates: { free: true, plus: true, pro: true, team: true, enterprise: false, internal: true, engine: true } },
+      { plan: 'max', gates: { free: true, plus: true, pro: true, team: false, enterprise: false, internal: true, engine: true } },
+      { plan: 'ultra', gates: { free: true, plus: true, pro: true, team: false, enterprise: false, internal: true, engine: true } },
+      { plan: 'business_pro', gates: { free: true, plus: true, pro: true, team: true, enterprise: false, internal: true, engine: true } },
       { plan: 'enterprise', gates: { free: true, plus: true, pro: true, team: true, enterprise: true, internal: true, engine: true } },
     ];
     for (const row of ladder) {
@@ -168,7 +171,7 @@ describe('plans engine (PLAN GATE LAW)', () => {
   });
 
   it('pins plan ids and the free default', () => {
-    assert.deepEqual([...PLAN_IDS], ['free', 'plus', 'pro', 'studio', 'team', 'enterprise']);
+    assert.deepEqual([...PLAN_IDS], ['free', 'plus', 'pro', 'max', 'ultra', 'studio', 'team', 'business_pro', 'enterprise']);
     assert.equal(DEFAULT_PLAN, 'free');
     assert.equal(isPlanId('pro'), true);
     assert.equal(isPlanId('diamond'), false);
