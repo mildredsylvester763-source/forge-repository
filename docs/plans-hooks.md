@@ -32,9 +32,16 @@ Business Plus) 2/1, business_pro 3/1, enterprise 4/2 (rank/group). Plus and Pro 
 that rank. Team rows need group 1 or higher and rank 2 or higher. Enterprise rows need
 group 2. Max and Ultra gates are not added yet: no feature is tagged with them.
 
-Not built yet: the Plan Hooks Part B prices and monthly credits for these levels, and the
-seat check for business_pro. Max, Ultra and Business Pro grant no monthly credits until then,
-so do not add them to the pass catalog. The numbers below are still the older defaults.
+The Plan Hooks Part B prices and monthly credits for these levels are the config defaults
+(see Configuration and Monthly credits below).
+
+Business Pro seats, what is built: the price setting, the 28,000 monthly credit default, and the
+same check Team has on OB-064, OB-065 and OB-066 (the account must own a workspace with at least
+3 distinct members, otherwise `team_seats_required`). Not built: per-seat billing or a seat
+quantity on a payment, multiplying credits by seats, and pooling credits across a workspace. One
+base-plan payment event grants one seat's credits (28,000 for Business Pro, 10,000 for Team) to
+the paying user only. Studio's three-person pool is not built either: its 20,000 goes to the
+paying user.
 
 **Hook 1 — subscriptions are a list, not one plan.** `subscription_items` table
 (migrations v2, SQLite STRICT and PostgreSQL). Migration v11 moves existing legacy plan and
@@ -95,14 +102,18 @@ currency code; costs are whole micro-dollars. No floats, anywhere in billing.
 `FORGE_GATES_ENABLED`, `FORGE_FEATURE_SWITCHES`, `FORGE_ENGINE_BUNDLE_PLANS` (base
 plans that include every engine at paid level — empty until the owner names the all-round
 plans), `FORGE_FREE_WINDOW_CREDITS` (40), `FORGE_FREE_WINDOW_HOURS` (5),
-`FORGE_FREE_MONTHLY_CEILING` (600), `FORGE_{PLUS,PRO,STUDIO,TEAM}_MONTHLY_CREDITS`
-(3000/7500/18000/11800, the Numbers Plan of 2 Nov 2026), `FORGE_PASS_CATALOG`,
-`FORGE_PAYMENT_WEBHOOK_SECRET`.
+`FORGE_FREE_MONTHLY_CEILING` (600),
+`FORGE_{PLUS,PRO,MAX,ULTRA,STUDIO,TEAM,BUSINESS_PRO}_MONTHLY_CREDITS`
+(3000/8000/18000/30000/20000/10000/28000), `FORGE_{PLUS,PRO,MAX,ULTRA,STUDIO}_USD_PER_MONTH`
+(19.99/49.99/99/249/129), `FORGE_{TEAM,BUSINESS_PRO}_USD_PER_SEAT_PER_MONTH` (59/169) — the
+defaults from Plan Hooks Part B — `FORGE_PASS_CATALOG`, `FORGE_PAYMENT_WEBHOOK_SECRET`.
 
 ## Monthly credits
 
-plus 3000, pro 7500, studio 18000, team 11800 per month, granted as general credits on the
-verified payment event. Free draws the window instead — 40 credits per 5 hours, 600 a month.
+plus 3000, pro 8000, max 18000, ultra 30000, studio 20000, team 10000, business_pro 28000 per
+month, granted as general credits on the verified payment event (team and business_pro: one
+seat's amount per event, not multiplied by seats). Free draws the window instead — 40 credits
+per 5 hours, 600 a month.
 
 ## Batch B — hooks 8, 9, 11, 12, 14, 16 (11 Nov 2026)
 

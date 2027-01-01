@@ -5,13 +5,16 @@ Source of truth: "Forge Feature — Catalog Part 01 With Plans" and "Part 02 Wit
 ## The plans
 
 - Free — every account; no row needed, the default.
-- Plus — 9.99 USD per month.
-- Pro — 24.99 USD per month.
-- Studio — 59.99 USD per month: Pro access with bigger pools and three seats. It also satisfies every Team-gated row, but never an Enterprise row.
-- Team — 39 USD per seat per month, three seats minimum.
+- Plus — 19.99 USD per month.
+- Pro — 49.99 USD per month.
+- Max — 99 USD per month.
+- Ultra — 249 USD per month.
+- Studio — 129 USD per month. It satisfies every Team-gated row, but never an Enterprise row. The three-seat shared pool is not built yet.
+- Team (shown as Business Plus) — 59 USD per seat per month, three seats minimum.
+- Business Pro — 169 USD per seat per month. Per-seat billing is not built yet (see plans-hooks.md).
 - Enterprise — from 1,000 USD per month.
 
-Plans are cumulative: Free ⊂ Plus ⊂ Pro ⊂ Team ⊂ Enterprise, with Studio ranked alongside Team. Prices live in config only (FORGE_PLUS_USD_PER_MONTH and friends); the engine never hardcodes them.
+Plans are compared by rank and group (see plans-hooks.md): Max and Ultra rank above Pro but, as personal plans, do not unlock Team-gated rows; Studio and Business Pro do. Prices live in config only (FORGE_PLUS_USD_PER_MONTH and friends); the engine never hardcodes them.
 
 ## Gate kinds
 
@@ -27,7 +30,7 @@ Plans are cumulative: Free ⊂ Plus ⊂ Pro ⊂ Team ⊂ Enterprise, with Studio
 
 ## Routes
 
-- GET /v1/plans/me — the caller's plan, engine passes, and the six configured prices. Never gated.
+- GET /v1/plans/me — the caller's plan, engine passes, and the configured prices (eight amounts plus the team seat minimum). Never gated.
 - POST /v1/plans/check { featureId } — the catalog verdict for one feature: { entitlement: { allowed, feature, gate, plan, reason } }. Unknown features are refused by name (404 plan_feature_unknown). Never gated.
 
 ## Storage and events
