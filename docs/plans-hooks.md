@@ -28,9 +28,9 @@ painting, manhwa, music, voice, audio, video, film, 3d, games, writing
 ## Plan levels — rank and group (3 Dec 2026)
 
 Plan levels: free 0/0, plus 1/0, pro 2/0, max 3/0, ultra 4/0, studio 3/1, team (shown as
-Business Plus) 2/1, business_pro 3/1, enterprise 4/2 (rank/group). Plus, Pro, Max and Ultra
-rows need that rank. Team rows need group 1 or higher and rank 2 or higher. Enterprise rows
-need group 2.
+Business Plus) 2/1, business_pro 3/1, enterprise 4/2 (rank/group). Plus and Pro rows need
+that rank. Team rows need group 1 or higher and rank 2 or higher. Enterprise rows need
+group 2. Max and Ultra gates are not added yet: no feature is tagged with them.
 
 Not built yet: the Plan Hooks Part B prices and monthly credits for these levels, and the
 seat check for business_pro. Max, Ultra and Business Pro grant no monthly credits until then,

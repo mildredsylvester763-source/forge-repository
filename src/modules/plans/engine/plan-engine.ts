@@ -8,8 +8,9 @@
  * its features go) and a GROUP (0 personal, 1 team, 2 enterprise):
  *   free 0/0, plus 1/0, pro 2/0, max 3/0, ultra 4/0,
  *   studio 3/1, team 2/1 (shown as Business Plus), business_pro 3/1, enterprise 4/2.
- * Plus, Pro, Max and Ultra rows need that rank. Team rows need a group plan of rank 2 or
- * higher. Enterprise rows need the enterprise group.
+ * Plus and Pro rows need that rank. Team rows need a group plan of rank 2 or higher.
+ * Enterprise rows need the enterprise group. No catalog row is tagged Max or Ultra yet, so
+ * those two gates do not exist yet; the plans already carry ranks 3 and 4 for them.
  *
  * 10 Nov 2026 — the engine law, from the With-Plans catalog, the Plan Hooks build notes
  * and the Engine Row Map (Google Drive): the TEN creative engines are open to every plan
