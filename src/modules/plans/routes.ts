@@ -46,8 +46,11 @@ export function plansRoutes(
             prices: {
               plusUsdPerMonth: prices.plusUsdPerMonth,
               proUsdPerMonth: prices.proUsdPerMonth,
+              maxUsdPerMonth: prices.maxUsdPerMonth,
+              ultraUsdPerMonth: prices.ultraUsdPerMonth,
               studioUsdPerMonth: prices.studioUsdPerMonth,
               teamUsdPerSeatPerMonth: prices.teamUsdPerSeatPerMonth,
+              businessProUsdPerSeatPerMonth: prices.businessProUsdPerSeatPerMonth,
               teamMinSeats: prices.teamMinSeats,
               enterpriseFromUsdPerMonth: prices.enterpriseFromUsdPerMonth,
             },

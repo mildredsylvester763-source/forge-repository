@@ -68,7 +68,7 @@ describe('PostgreSQL Plan Hooks persistence (real database only)', { skip: REAL_
         events,
         clock: () => now,
         access: { gatesEnabled: true, featureSwitches: {}, engineBundlePlans: [], freeEngineLimits: { windowCredits: 40, windowHours: 5, monthlyCeiling: 600 } },
-        monthlyCredits: { plus: 3000, pro: 7500, studio: 18000, team: 11800 },
+        monthlyCredits: { plus: 3000, pro: 8000, max: 18000, ultra: 30000, studio: 20000, team: 10000, business_pro: 28000 },
         passCatalog: [{ productCode: 'plus_plan', type: 'base_plan', planCode: 'plus', enginesIncluded: [], creditsIncluded: 0, billingPeriod: 'monthly', sellable: true }],
         adminUsers: [],
         countryCatalog: [],
@@ -121,7 +121,7 @@ describe('PostgreSQL Plan Hooks persistence (real database only)', { skip: REAL_
         events,
         clock: () => now,
         access: { gatesEnabled: true, featureSwitches: {}, engineBundlePlans: [], freeEngineLimits: { windowCredits: 40, windowHours: 5, monthlyCeiling: 600 } },
-        monthlyCredits: { plus: 3000, pro: 7500, studio: 18000, team: 11800 },
+        monthlyCredits: { plus: 3000, pro: 8000, max: 18000, ultra: 30000, studio: 20000, team: 10000, business_pro: 28000 },
         passCatalog: [{ productCode: 'plus_plan', type: 'base_plan', planCode: 'plus', enginesIncluded: [], creditsIncluded: 0, billingPeriod: 'monthly', sellable: true }],
         adminUsers: [],
         countryCatalog: [],
@@ -171,7 +171,7 @@ describe('PostgreSQL Plan Hooks persistence (real database only)', { skip: REAL_
       const service = new PlansService({
         store: new PostgresPlanStore(t.pool, events), billing, events, clock: () => now,
         access: { gatesEnabled: true, featureSwitches: {}, engineBundlePlans: [], freeEngineLimits: { windowCredits: 40, windowHours: 5, monthlyCeiling: 600 } },
-        monthlyCredits: { plus: 3000, pro: 7500, studio: 18000, team: 11800 }, passCatalog: [], adminUsers: [], countryCatalog: [],
+        monthlyCredits: { plus: 3000, pro: 8000, max: 18000, ultra: 30000, studio: 20000, team: 10000, business_pro: 28000 }, passCatalog: [], adminUsers: [], countryCatalog: [],
         rateLimits: { user: null, device: null }, accessSnapshotTtlHours: 6, accessSecret: Buffer.from('forge-postgres-plan-test-secret', 'utf8'),
       });
       await service.grantCredits(user.id, { engine: '', source: 'top_up', amount: 20, expiresAt: null, jobId: null });
@@ -199,7 +199,7 @@ describe('PostgreSQL Plan Hooks persistence (real database only)', { skip: REAL_
       const service = new PlansService({
         store: new PostgresPlanStore(t.pool, events), billing, events, clock: () => now,
         access: { gatesEnabled: true, featureSwitches: {}, engineBundlePlans: [], freeEngineLimits: { windowCredits: 40, windowHours: 5, monthlyCeiling: 600 } },
-        monthlyCredits: { plus: 3000, pro: 7500, studio: 18000, team: 11800 }, passCatalog: [], adminUsers: [], countryCatalog: [],
+        monthlyCredits: { plus: 3000, pro: 8000, max: 18000, ultra: 30000, studio: 20000, team: 10000, business_pro: 28000 }, passCatalog: [], adminUsers: [], countryCatalog: [],
         rateLimits: { user: null, device: null }, accessSnapshotTtlHours: 6, accessSecret: Buffer.from('forge-postgres-plan-test-secret', 'utf8'),
       });
       await service.grantCredits(user.id, { engine: '', source: 'top_up', amount: 20, expiresAt: null, jobId: null });
@@ -228,7 +228,7 @@ describe('PostgreSQL Plan Hooks persistence (real database only)', { skip: REAL_
       const service = new PlansService({
         store, billing, events, clock: () => now,
         access: { gatesEnabled: true, featureSwitches: {}, engineBundlePlans: [], freeEngineLimits: { windowCredits: 40, windowHours: 5, monthlyCeiling: 600 } },
-        monthlyCredits: { plus: 3000, pro: 7500, studio: 18000, team: 11800 }, passCatalog: [], adminUsers: ['u_admin'], countryCatalog: [],
+        monthlyCredits: { plus: 3000, pro: 8000, max: 18000, ultra: 30000, studio: 20000, team: 10000, business_pro: 28000 }, passCatalog: [], adminUsers: ['u_admin'], countryCatalog: [],
         rateLimits: { user: null, device: null }, accessSnapshotTtlHours: 6, accessSecret: Buffer.from('forge-postgres-plan-test-secret', 'utf8'),
       });
       const before = await events.head();
@@ -272,7 +272,7 @@ describe('PostgreSQL Plan Hooks persistence (real database only)', { skip: REAL_
         events,
         clock: () => now,
         access: { gatesEnabled: true, featureSwitches: {}, engineBundlePlans: [], freeEngineLimits: { windowCredits: 40, windowHours: 5, monthlyCeiling: 600 } },
-        monthlyCredits: { plus: 3000, pro: 7500, studio: 18000, team: 11800 },
+        monthlyCredits: { plus: 3000, pro: 8000, max: 18000, ultra: 30000, studio: 20000, team: 10000, business_pro: 28000 },
         passCatalog: [],
         adminUsers: [],
         countryCatalog: [],
