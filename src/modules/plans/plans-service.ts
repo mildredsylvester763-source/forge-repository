@@ -47,12 +47,15 @@ export interface PassCatalogEntry {
   readonly sellable: boolean;
 }
 
-/** The monthly credit pool per paid plan, from the Numbers Plan (2 Nov 2026). Free draws the window instead. */
+/** The monthly credit pool per paid plan, from Plan Hooks Part B (3 Dec 2026). Free draws the window instead. */
 export interface MonthlyCredits {
   readonly plus: number;
   readonly pro: number;
+  readonly max: number;
+  readonly ultra: number;
   readonly studio: number;
   readonly team: number;
+  readonly business_pro: number;
 }
 
 export type AccountDataExportProvider = (userId: string) => Promise<Record<string, unknown>>;
@@ -216,7 +219,7 @@ export class PlansService {
     }
     const items = userId === null ? [] : await this.billing.listItems(userId);
     const decision = decideUse({ items, feature, config: this.access, now: this.clock() });
-    if (!decision.allowed || decision.reason !== 'unlocked' || decision.plan !== 'team' || !['OB-064', 'OB-065', 'OB-066'].includes(feature)) return decision;
+    if (!decision.allowed || decision.reason !== 'unlocked' || (decision.plan !== 'team' && decision.plan !== 'business_pro') || !['OB-064', 'OB-065', 'OB-066'].includes(feature)) return decision;
     if (!this.workspaceStore) throw new AppError(503, 'team_seat_check_unavailable', 'Team seat verification is unavailable.');
     try {
       const ownedWorkspaces = await this.workspaceStore.findByOwner(userId!);
@@ -621,8 +624,9 @@ export class PlansService {
       reason: typeof dto.reason === 'string' ? dto.reason : '',
     });
     if (!action.ok) throw new AppError(400, action.reason, 'The admin action is invalid.', { details: { reason: action.reason } });
+    if (!isPlanId(action.value.plan)) throw new AppError(400, 'plan_invalid', 'Unknown plan id.');
+    const plan = action.value.plan;
     const current = await this.getEntitlementState(action.value.userId);
-    const plan = action.value.plan as PlanId;
     const now = this.clock();
     const input = { userId: action.value.userId, plan, enginePasses: [...current.passes], now };
     const drafts: EventDraft[] = [
