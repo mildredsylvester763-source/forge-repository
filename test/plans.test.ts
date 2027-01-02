@@ -65,10 +65,13 @@ describe('plans (PLAN GATE LAW)', () => {
       assert.equal(body.plan, 'free');
       assert.deepEqual(body.enginePasses, []);
       assert.deepEqual(body.prices, {
-        plusUsdPerMonth: 9.99,
-        proUsdPerMonth: 24.99,
-        studioUsdPerMonth: 59.99,
-        teamUsdPerSeatPerMonth: 39,
+        plusUsdPerMonth: 19.99,
+        proUsdPerMonth: 49.99,
+        maxUsdPerMonth: 99,
+        ultraUsdPerMonth: 249,
+        studioUsdPerMonth: 129,
+        teamUsdPerSeatPerMonth: 59,
+        businessProUsdPerSeatPerMonth: 169,
         teamMinSeats: 3,
         enterpriseFromUsdPerMonth: 1000,
       });
@@ -128,12 +131,12 @@ describe('plans (PLAN GATE LAW)', () => {
   it('walks the Team ladder on domain-rules (AI-061): Studio passes, Pro does not', async () => {
     const h = await startHarness();
     try {
-      for (const plan of ['free', 'plus', 'pro'] as const) {
+      for (const plan of ['free', 'plus', 'pro', 'max', 'ultra'] as const) {
         const user = await registerAndSetPlan(h, 'plans-ladder-' + plan + '@forge.test', plan);
         const res = await h.post('/v1/web-search/domain-rules/get', { workspace: 'w' }, { cookie: user.cookie });
         assert.equal(res.status, 402, plan);
       }
-      for (const plan of ['studio', 'team', 'enterprise'] as const) {
+      for (const plan of ['studio', 'team', 'business_pro', 'enterprise'] as const) {
         const user = await registerAndSetPlan(h, 'plans-ladder-' + plan + '@forge.test', plan);
         const res = await h.post('/v1/web-search/domain-rules/get', { workspace: 'w' }, { cookie: user.cookie });
         assert.notEqual(res.status, 402, plan);
@@ -232,14 +235,14 @@ describe('plans (PLAN GATE LAW)', () => {
       assert.equal(checkBody.decision.allowed, true);
       assert.equal(checkBody.decision.plan, 'pro');
       const credits = (await (await h.get('/v1/credits/me', { cookie: user.cookie })).json()) as { balances: { general: number; engines: Array<{ engine: string; balance: number }> } };
-      assert.equal(credits.balances.general, 7500);
+      assert.equal(credits.balances.general, 8000);
       assert.deepEqual(credits.balances.engines, [{ engine: 'music', balance: 100 }]);
       const replay = await h.post('/v1/payments/event', { payload, signature: signPaymentPayload(secret, payload) });
       const replayBody = (await replay.json()) as { processed: boolean; duplicate: boolean };
       assert.equal(replayBody.processed, false);
       assert.equal(replayBody.duplicate, true);
       const afterReplay = (await (await h.get('/v1/credits/me', { cookie: user.cookie })).json()) as { balances: { general: number } };
-      assert.equal(afterReplay.balances.general, 7500);
+      assert.equal(afterReplay.balances.general, 8000);
     } finally {
       await h.close();
     }
@@ -373,7 +376,7 @@ describe('plans (PLAN GATE LAW)', () => {
       const retry = await h.app.plans.processPaymentEvent(event);
       assert.equal(retry.duplicate, false);
       assert.equal((await h.app.plans.getEntitlementState(user.id)).plan, 'pro');
-      assert.equal((await h.app.plans.creditBalances(user.id)).general, 7500);
+      assert.equal((await h.app.plans.creditBalances(user.id)).general, 8000);
     } finally {
       await h.close();
     }
@@ -398,7 +401,7 @@ describe('plans (PLAN GATE LAW)', () => {
         h.app.plans.processPaymentEvent(event),
       ]);
       assert.deepEqual(duplicates.map((result) => result.duplicate).sort(), [false, true]);
-      assert.equal((await h.app.plans.creditBalances(user.id)).general, 7500);
+      assert.equal((await h.app.plans.creditBalances(user.id)).general, 8000);
 
       const second = {
         ...event,
@@ -723,7 +726,7 @@ describe('plan hooks batch B (country table, snapshots, admin console, promotion
         events: h.app.events,
         clock: systemClock,
         access: { gatesEnabled: true, featureSwitches: {}, engineBundlePlans: [], freeEngineLimits: { windowCredits: 40, windowHours: 5, monthlyCeiling: 600 } },
-        monthlyCredits: { plus: 3000, pro: 7500, studio: 18000, team: 11800 },
+        monthlyCredits: { plus: 3000, pro: 8000, max: 18000, ultra: 30000, studio: 20000, team: 10000, business_pro: 28000 },
         passCatalog: [],
         adminUsers: ['u_admin'],
         countryCatalog: [],
@@ -809,7 +812,7 @@ describe('plan hooks batch B (country table, snapshots, admin console, promotion
         events: h.app.events,
         clock: systemClock,
         access: { gatesEnabled: true, featureSwitches: {}, engineBundlePlans: [], freeEngineLimits: { windowCredits: 40, windowHours: 5, monthlyCeiling: 600 } },
-        monthlyCredits: { plus: 3000, pro: 7500, studio: 18000, team: 11800 },
+        monthlyCredits: { plus: 3000, pro: 8000, max: 18000, ultra: 30000, studio: 20000, team: 10000, business_pro: 28000 },
         passCatalog: [],
         adminUsers: ['u_admin'],
         countryCatalog: [],
@@ -861,7 +864,7 @@ describe('plan hooks batch B (country table, snapshots, admin console, promotion
         events: h.app.events,
         clock: systemClock,
         access: { gatesEnabled: true, featureSwitches: {}, engineBundlePlans: [], freeEngineLimits: { windowCredits: 40, windowHours: 5, monthlyCeiling: 600 } },
-        monthlyCredits: { plus: 3000, pro: 7500, studio: 18000, team: 11800 },
+        monthlyCredits: { plus: 3000, pro: 8000, max: 18000, ultra: 30000, studio: 20000, team: 10000, business_pro: 28000 },
         passCatalog: [],
         adminUsers: [],
         countryCatalog: [],
@@ -892,7 +895,7 @@ describe('plan hooks batch B (country table, snapshots, admin console, promotion
         events: h.app.events,
         clock: () => h.clock.now,
         access: { gatesEnabled: true, featureSwitches: {}, engineBundlePlans: [], freeEngineLimits: { windowCredits: 40, windowHours: 5, monthlyCeiling: 600 } },
-        monthlyCredits: { plus: 3000, pro: 7500, studio: 18000, team: 11800 },
+        monthlyCredits: { plus: 3000, pro: 8000, max: 18000, ultra: 30000, studio: 20000, team: 10000, business_pro: 28000 },
         passCatalog: [],
         adminUsers: ['u_admin'],
         countryCatalog: [],
